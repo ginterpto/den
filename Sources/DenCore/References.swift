@@ -35,7 +35,9 @@ public enum PathExtractor {
         #"file://(/[^\s'"`<>)\]]+?\.(?:EXT))\b"#,
         #"["'`]((?:~|\.{0,2}/|[A-Za-z0-9_])[^"'`\n]*?\.(?:EXT))["'`]"#,
         #"\]\(([^)\s]+?\.(?:EXT))\)"#,
-        #"(?<![\w/.~\-])((?:~|\.{1,2})?/?(?:[\w.@+\-]|\\ )+(?:/(?:[\w.@+\-]|\\ )+)*\.(?:EXT))(?![\w\-])"#,
+        // Bounded repeats and `@`/`+` in the lookbehind keep this linear: unbounded, it went quadratic
+        // on base64 blobs in transcripts (15s for 2 MB, on the main thread).
+        #"(?<![\w/.~@+\-])((?:~|\.{1,2})?/?(?:[\w.@+\-]|\\ ){1,255}(?:/(?:[\w.@+\-]|\\ ){1,255}){0,40}\.(?:EXT))(?![\w\-])"#,
     ].map { try! NSRegularExpression(pattern: $0.replacingOccurrences(of: "EXT", with: exts), options: [.caseInsensitive]) }
 
     /// Raw candidates in order of first appearance (deduplicated, not yet resolved or checked on disk).
