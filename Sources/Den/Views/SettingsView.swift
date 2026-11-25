@@ -13,10 +13,37 @@ struct SettingsView: View {
     @AppStorage("petSize") private var petSize = 96.0
     @AppStorage("petBubbles") private var bubbles = true
     @AppStorage("menuBarExtra") private var menuBarExtra = true
+    @AppStorage(Theme.backgroundKey) private var backgroundHex = Theme.defaultBackgroundHex
 
     var body: some View {
         TabView {
             Form {
+                Section("Appearance") {
+                    LabeledContent("Background") {
+                        HStack(spacing: 8) {
+                            ForEach(Theme.backgroundPresets, id: \.hex) { preset in
+                                Button { backgroundHex = preset.hex } label: {
+                                    RoundedRectangle(cornerRadius: 5)
+                                        .fill(Color(hex: preset.hex))
+                                        .frame(width: 22, height: 22)
+                                        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(
+                                            backgroundHex.caseInsensitiveCompare(preset.hex) == .orderedSame
+                                                ? Color.accentColor : Color.white.opacity(0.2),
+                                            lineWidth: backgroundHex.caseInsensitiveCompare(preset.hex) == .orderedSame ? 2 : 1))
+                                }
+                                .buttonStyle(.plain)
+                                .help(preset.name)
+                            }
+                            ColorPicker("Custom", selection: Binding(
+                                get: { Color(hex: backgroundHex) },
+                                set: { backgroundHex = $0.hexString }
+                            ), supportsOpacity: false)
+                            .labelsHidden()
+                            .help("Custom colour")
+                        }
+                    }
+                    Text("Text stays light, so very pale colours will be hard to read.").font(.caption).foregroundStyle(.secondary)
+                }
                 Section("Terminal") {
                     HStack {
                         Text("Font size")
@@ -76,6 +103,7 @@ struct SettingsView: View {
         .frame(width: 520, height: 440)
         .onChange(of: fontSize) { SessionStore.shared.applyFontSize() }
         .onChange(of: fontName) { SessionStore.shared.applyFontSize() }
+        .onChange(of: backgroundHex) { SessionStore.shared.applyBackground() }
     }
 
     private func addPet() {
@@ -95,6 +123,14 @@ extension SessionStore {
         for s in sessions {
             s.terminal?.setFontSize(size > 0 ? size : 13)
             s.shell?.setFontSize(size > 0 ? size : 13)
+        }
+    }
+
+    func applyBackground() {
+        let bg = Theme.terminalBackground
+        for s in sessions {
+            s.terminal?.nativeBackgroundColor = bg
+            s.shell?.nativeBackgroundColor = bg
         }
     }
 

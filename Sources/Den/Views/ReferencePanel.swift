@@ -10,6 +10,7 @@ struct ReferencePanel: View {
     let session: Session
     @Binding var visible: Bool
     @AppStorage("refsFilter") private var filter = "all"
+    @AppStorage(Theme.backgroundKey) private var backgroundHex = Theme.defaultBackgroundHex  // re-render on change
     @State private var viewing: String?
 
     private var paths: [String] {
@@ -130,6 +131,7 @@ struct ReferenceCard: View {
     let onOpen: () -> Void
     @State private var content = ReferenceContent()
     @State private var hover = false
+    @AppStorage(Theme.backgroundKey) private var backgroundHex = Theme.defaultBackgroundHex  // re-render on change
     private let ticker = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
     var kind: ReferenceKind { ReferenceKind.of(path: path) ?? .text }
