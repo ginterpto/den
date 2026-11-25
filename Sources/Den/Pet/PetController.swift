@@ -21,6 +21,8 @@ final class PetState {
     var landedAt = Date.distantPast
     /// Increments on every reaction so the view can play a hop.
     var hop = 0
+    /// The current screen's visible frame in window coordinates (y up), so bubbles can stay on screen.
+    var screenInWindow = CGRect(x: -10_000, y: -10_000, width: 20_000, height: 20_000)
 
     struct Bubble: Equatable {
         var title: String
@@ -44,7 +46,14 @@ final class PetState {
     private var bubbleWork: DispatchWorkItem?
     private var lastAnimation: PetAnimation = .idle
 
-    static let windowSize = NSSize(width: 340, height: 250)
+    /// Transparent (click-through) window: the pet sits centred at `lowerHeight` from the bottom, with room
+    /// on both sides and above/below so a bubble can extend whichever way keeps it on screen.
+    /// Tall enough for the 7-row session list above a Huge pet, or below any pet.
+    static let windowSize = NSSize(width: 640, height: 740)
+    static let lowerHeight: CGFloat = 280
+    /// Window origin = pet anchor − this. Layout 1 (340×250, pet at the bottom) used (170, 0).
+    private static let anchorOffset = NSPoint(x: windowSize.width / 2, y: lowerHeight)
+    private static let layoutVersion = 2
 
     var isVisible: Bool { UserDefaults.standard.object(forKey: "petVisible") as? Bool ?? true }
 
@@ -54,6 +63,19 @@ final class PetState {
             MainActor.assumeIsolated { self?.updateMood() }
         }
         updateMood()
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateScreenGeometry() }
+        }
+    }
+
+    /// Publishes the visible frame of the screen the pet stands on, relative to the window.
+    func updateScreenGeometry() {
+        guard let f = panel?.frame else { return }
+        let pet = NSPoint(x: f.minX + Self.anchorOffset.x, y: f.minY + Self.anchorOffset.y + 40)
+        let screen = NSScreen.screens.first { $0.frame.contains(pet) } ?? panel?.screen ?? NSScreen.main
+        guard let vf = screen?.visibleFrame else { return }
+        let r = vf.offsetBy(dx: -f.minX, dy: -f.minY)
+        if r != state.screenInWindow { state.screenInWindow = r }
     }
 
     func toggle() { isVisible ? hide() : show() }
@@ -86,29 +108,38 @@ final class PetState {
             .environment(PetLibrary.shared))
         host.layer?.backgroundColor = .clear
         p.contentView = host
-        p.setFrameOrigin(savedOrigin())
         panel = p
+        p.setFrameOrigin(savedOrigin())
+        updateScreenGeometry()
     }
 
     private func savedOrigin() -> NSPoint {
         let d = UserDefaults.standard
-        if let x = d.object(forKey: "petX") as? Double, let y = d.object(forKey: "petY") as? Double {
+        let a = Self.anchorOffset
+        if var x = d.object(forKey: "petX") as? Double, var y = d.object(forKey: "petY") as? Double {
+            if d.integer(forKey: "petLayout") < Self.layoutVersion {
+                // Same spot on screen, new window shape.
+                x += 170 - a.x; y -= a.y
+                d.set(x, forKey: "petX"); d.set(y, forKey: "petY"); d.set(Self.layoutVersion, forKey: "petLayout")
+            }
             let pt = NSPoint(x: x, y: y)
-            if NSScreen.screens.contains(where: { $0.frame.insetBy(dx: -40, dy: -40).contains(NSPoint(x: pt.x + 170, y: pt.y + 40)) }) { return pt }
+            if NSScreen.screens.contains(where: { $0.frame.insetBy(dx: -40, dy: -40).contains(NSPoint(x: pt.x + a.x, y: pt.y + a.y + 40)) }) { return pt }
         }
         let vf = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        return NSPoint(x: vf.maxX - Self.windowSize.width - 20, y: vf.minY + 4)
+        return NSPoint(x: vf.maxX - 190 - a.x, y: vf.minY + 4 - a.y)
     }
 
     func saveOrigin() {
         guard let o = panel?.frame.origin else { return }
         UserDefaults.standard.set(o.x, forKey: "petX")
         UserDefaults.standard.set(o.y, forKey: "petY")
+        UserDefaults.standard.set(Self.layoutVersion, forKey: "petLayout")
     }
 
     /// Moves the window so its origin is at a screen point (from the pet's mouse tracking).
     func move(to origin: NSPoint) {
         panel?.setFrameOrigin(origin)
+        updateScreenGeometry()
     }
 
     var windowOrigin: NSPoint { panel?.frame.origin ?? .zero }
