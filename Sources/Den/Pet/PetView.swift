@@ -11,18 +11,58 @@ struct PetView: View {
     @Environment(\.openWindow) private var openWindow
     @State private var hover = false
     @State private var hopStart = Date.distantPast
+    @State private var bubbleSize = CGSize.zero
 
     private var state: PetState { controller.state }
 
     var body: some View {
-        VStack(spacing: 4) {
-            Spacer(minLength: 0)
+        let place = placement
+        let W = PetController.windowSize.width, H = PetController.windowSize.height, lower = PetController.lowerHeight
+        VStack(spacing: 0) {
+            VStack(spacing: 4) {
+                Spacer(minLength: 0)
+                if !place.below { bubbleArea(place) }
+                pet
+                SessionDots()
+            }
+            .frame(width: W, height: H - lower, alignment: .bottom)
+            VStack(spacing: 0) {
+                if place.below { bubbleArea(place).padding(.top, 6) }
+                Spacer(minLength: 0)
+            }
+            .frame(width: W, height: lower, alignment: .top)
+        }
+        .frame(width: W, height: H)
+        .onChange(of: state.hop) { hopStart = Date() }
+    }
+
+    /// Where the bubble goes: beside the pet rather than centred on it, extending toward the side with
+    /// more screen, clamped inside the screen, and below the pet when it doesn't fit above.
+    private var placement: BubblePlacement {
+        let W = PetController.windowSize.width, H = PetController.windowSize.height, lower = PetController.lowerHeight
+        let s = state.screenInWindow
+        let petX = W / 2, w = bubbleSize.width, h = bubbleSize.height
+        let lo = max(0, s.minX) + 8, hi = min(W, s.maxX) - 8
+        let extendsLeft = hi - petX < petX - lo
+        let inset: CGFloat = 30   // tail this far in from the bubble's near edge
+        var center = extendsLeft ? petX + inset - w / 2 : petX - inset + w / 2
+        center = max(lo + w / 2, min(center, hi - w / 2))
+        let petTop = lower + 12 + 4 + petSize + 8 + 4   // dots, spacing, pet, spacing
+        let roomAbove = min(s.maxY, H) - petTop
+        let roomBelow = lower - 6 - max(s.minY, 0)
+        let below = h > roomAbove && roomBelow > roomAbove
+        return BubblePlacement(shift: center - petX, tailX: petX - center, below: below)
+    }
+
+    @ViewBuilder private func bubbleArea(_ place: BubblePlacement) -> some View {
+        let anchor: UnitPoint = place.below ? .top : .bottom
+        Group {
             if state.expanded {
-                SessionListBubble(controller: controller)
-                    .transition(.scale(scale: 0.8, anchor: .bottom).combined(with: .opacity))
+                SessionListBubble(controller: controller, tailX: place.tailX, tailUp: place.below)
+                    .transition(.scale(scale: 0.8, anchor: anchor).combined(with: .opacity))
             } else if let b = state.bubble {
-                SpeechBubble(bubble: b) { controller.primaryClick() } onClose: { state.bubble = nil }
-                    .transition(.scale(scale: 0.6, anchor: .bottom).combined(with: .opacity))
+                SpeechBubble(bubble: b, tailX: place.tailX, tailUp: place.below) { controller.primaryClick() } onClose: { state.bubble = nil }
+                    .transition(.scale(scale: 0.6, anchor: anchor).combined(with: .opacity))
                     .id(b.id)
             } else if hover, !state.mood.headline.isEmpty {
                 Text(state.mood.headline)
@@ -33,11 +73,9 @@ struct PetView: View {
                     .foregroundStyle(.white)
                     .transition(.opacity)
             }
-            pet
-            SessionDots()
         }
-        .frame(width: PetController.windowSize.width, height: PetController.windowSize.height, alignment: .bottom)
-        .onChange(of: state.hop) { hopStart = Date() }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { bubbleSize = $0 }
+        .offset(x: place.shift)
     }
 
     private var pet: some View {
@@ -110,6 +148,10 @@ struct PetView: View {
             if cycle < 0.16 { return frames[1] }
             if frames.count > 2, cycle > 1.7 && cycle < 1.9 { return frames[2] }
             return frames[0]
+        }
+        if anim == .thinking {
+            // Hold each thinking frame ~0.8 s instead of flipping at the pack's full rate.
+            return frames[Int(t * min(pack.fps, 1.25)) % frames.count]
         }
         return frames[Int(t * pack.fps) % frames.count]
     }
@@ -194,8 +236,9 @@ struct Motion {
         case .working:
             m.y = -abs(sin(t * 9)) * 2
         case .thinking:
-            m.rotation = sin(t * 1.4) * 3
-            m.y = -abs(sin(t * 1.4)) * 2
+            // A slow, gentle sway: thinking should read as calm, not busy.
+            m.rotation = sin(t * 1.1) * 1.5
+            m.y = -abs(sin(t * 1.1)) * 1
         case .background:
             m.rotation = sin(t * 2) * 2
         case .done:
@@ -224,6 +267,8 @@ struct Motion {
 
 struct SpeechBubble: View {
     let bubble: PetState.Bubble
+    var tailX: CGFloat = 0
+    var tailUp = false
     let onTap: () -> Void
     let onClose: () -> Void
     @State private var hover = false
@@ -247,22 +292,27 @@ struct SpeechBubble: View {
         .padding(10)
         .frame(maxWidth: 300, alignment: .leading)
         .foregroundStyle(.white)
-        .background(BubbleShape().fill(Color(white: 0.1).opacity(0.94)))
-        .overlay(BubbleShape().stroke(bubble.color.opacity(0.6), lineWidth: 1))
-        .padding(.bottom, 8)
+        .background(BubbleShape(tailX: tailX, tailUp: tailUp).fill(Color(white: 0.1).opacity(0.94)))
+        .overlay(BubbleShape(tailX: tailX, tailUp: tailUp).stroke(bubble.color.opacity(0.6), lineWidth: 1))
+        .padding(tailUp ? .top : .bottom, 8)
         .onHover { hover = $0 }
         .onTapGesture(perform: onTap)
     }
 }
 
-/// Rounded rectangle with a tail pointing down at the pet.
+/// Rounded rectangle with a tail pointing at the pet: down from the bottom edge, or up from the top when
+/// the bubble sits below the pet. `tailX` is the tail's offset from the bubble's centre.
 struct BubbleShape: Shape {
+    var tailX: CGFloat = 0
+    var tailUp = false
+
     func path(in r: CGRect) -> Path {
         var p = Path(roundedRect: r, cornerRadius: 12)
-        let mid = r.midX
-        p.move(to: CGPoint(x: mid - 8, y: r.maxY))
-        p.addLine(to: CGPoint(x: mid, y: r.maxY + 8))
-        p.addLine(to: CGPoint(x: mid + 8, y: r.maxY))
+        let x = min(max(r.midX + tailX, r.minX + 18), r.maxX - 18)
+        let edge = tailUp ? r.minY : r.maxY, tip = tailUp ? r.minY - 8 : r.maxY + 8
+        p.move(to: CGPoint(x: x - 8, y: edge))
+        p.addLine(to: CGPoint(x: x, y: tip))
+        p.addLine(to: CGPoint(x: x + 8, y: edge))
         p.closeSubpath()
         return p
     }
@@ -288,6 +338,8 @@ struct SessionDots: View {
 
 struct SessionListBubble: View {
     let controller: PetController
+    var tailX: CGFloat = 0
+    var tailUp = false
     @Environment(SessionStore.self) private var store
 
     var body: some View {
@@ -320,9 +372,9 @@ struct SessionListBubble: View {
         .padding(10)
         .frame(width: 260)
         .foregroundStyle(.white)
-        .background(BubbleShape().fill(Color(white: 0.1).opacity(0.95)))
-        .overlay(BubbleShape().stroke(.white.opacity(0.15)))
-        .padding(.bottom, 8)
+        .background(BubbleShape(tailX: tailX, tailUp: tailUp).fill(Color(white: 0.1).opacity(0.95)))
+        .overlay(BubbleShape(tailX: tailX, tailUp: tailUp).stroke(.white.opacity(0.15)))
+        .padding(tailUp ? .top : .bottom, 8)
     }
 }
 
@@ -436,4 +488,11 @@ struct PetMouseCatcher: NSViewRepresentable {
             }
         }
     }
+}
+
+/// Bubble position relative to the pet (see PetView.placement).
+struct BubblePlacement {
+    var shift: CGFloat
+    var tailX: CGFloat
+    var below: Bool
 }

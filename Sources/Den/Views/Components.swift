@@ -6,15 +6,22 @@ import DenCore
 struct StatusPill: View {
     let status: SessionStatus
     var compact = false
-    @State private var pulse = false
 
     var body: some View {
         let c = Theme.color(for: status)
         HStack(spacing: 4) {
             ZStack {
                 if status.isBusy || status == .attention {
-                    Circle().fill(c.opacity(0.5)).frame(width: 6, height: 6)
-                        .scaleEffect(pulse ? 2.2 : 1).opacity(pulse ? 0 : 1)
+                    // Driven by the clock, not a repeatForever animation: those stacked up on every
+                    // status change (pulsing harder and harder) and leaked into the pill's layout.
+                    let period = status == .attention ? 0.8 : 1.4
+                    TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
+                        let p = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period
+                        let eased = 1 - (1 - p) * (1 - p)   // ease-out
+                        Circle().fill(c.opacity(0.5)).frame(width: 6, height: 6)
+                            .scaleEffect(1 + 1.2 * eased).opacity(1 - eased)
+                    }
+                    .frame(width: 6, height: 6)
                 }
                 Circle().fill(c).frame(width: 6, height: 6)
             }
@@ -29,15 +36,7 @@ struct StatusPill: View {
         .padding(.vertical, 3)
         .background(Capsule().fill(c.opacity(0.16)))
         .overlay(Capsule().strokeBorder(c.opacity(0.35), lineWidth: 0.5))
-        .onAppear { startPulse() }
-        .onChange(of: status) { startPulse() }
         .help(status.label)
-    }
-
-    private func startPulse() {
-        pulse = false
-        guard status.isBusy || status == .attention else { return }
-        withAnimation(.easeOut(duration: status == .attention ? 0.8 : 1.4).repeatForever(autoreverses: false)) { pulse = true }
     }
 }
 
