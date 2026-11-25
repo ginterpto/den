@@ -1,0 +1,15 @@
+Generated the nine Byte sprites one at a time with the built-in image generation tool and copied each to its requested path. All nine are 1254 × 1254 PNGs.
+
+Each prompt used Byte’s reference design, the retro pixel-art direction, and the requested pose. The second typing and walking frames used their first frames as references. The generated backgrounds are near magenta and vary slightly from the requested flat `#FF00FF`. The second typing frame places the code glyph on the visible laptop lid.
+
+Saved under `/Users/guytaieb/Developer/den/art_source/pets/raw/byte/`:
+
+1. [idle2.png](/Users/guytaieb/Developer/den/art_source/pets/raw/byte/idle2.png)
+2. [thinking.png](/Users/guytaieb/Developer/den/art_source/pets/raw/byte/thinking.png)
+3. [working.png](/Users/guytaieb/Developer/den/art_source/pets/raw/byte/working.png)
+4. [working2.png](/Users/guytaieb/Developer/den/art_source/pets/raw/byte/working2.png)
+5. [done.png](/Users/guytaieb/Developer/den/art_source/pets/raw/byte/done.png)
+6. [attention.png](/Users/guytaieb/Developer/den/art_source/pets/raw/byte/attention.png)
+7. [sleep.png](/Users/guytaieb/Developer/den/art_source/pets/raw/byte/sleep.png)
+8. [walk1.png](/Users/guytaieb/Developer/den/art_source/pets/raw/byte/walk1.png)
+9. [walk2.png](/Users/guytaieb/Developer/den/art_source/pets/raw/byte/walk2.png)

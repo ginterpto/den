@@ -1,0 +1,11 @@
+I generated the nine Bolt sprites one at a time with the built-in image generation tool and copied each PNG to its requested path. All nine are 1254 × 1254. The prompts used `idle.png` as the design reference and specified the requested pose for each frame. The generated backgrounds are magenta with slight pixel-to-pixel variation, so they do not meet the exact flat `#FF00FF` requirement.
+
+- [idle2.png](/Users/guytaieb/Developer/den/art_source/pets/raw/bolt/idle2.png)
+- [thinking.png](/Users/guytaieb/Developer/den/art_source/pets/raw/bolt/thinking.png)
+- [working.png](/Users/guytaieb/Developer/den/art_source/pets/raw/bolt/working.png)
+- [working2.png](/Users/guytaieb/Developer/den/art_source/pets/raw/bolt/working2.png)
+- [done.png](/Users/guytaieb/Developer/den/art_source/pets/raw/bolt/done.png)
+- [attention.png](/Users/guytaieb/Developer/den/art_source/pets/raw/bolt/attention.png)
+- [sleep.png](/Users/guytaieb/Developer/den/art_source/pets/raw/bolt/sleep.png)
+- [walk1.png](/Users/guytaieb/Developer/den/art_source/pets/raw/bolt/walk1.png)
+- [walk2.png](/Users/guytaieb/Developer/den/art_source/pets/raw/bolt/walk2.png)

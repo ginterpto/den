@@ -1,0 +1,15 @@
+#!/bin/zsh
+# den — open a Den session from any terminal.
+#   den                 new-session sheet for the current folder
+#   den .               same
+#   den claude [prompt] start Claude here (also: codex, agy/antigravity, shell)
+#   den ~/proj codex "fix the tests"
+enc() { python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "$1" }
+DIR=$PWD; AGENT=""; PROMPT=""
+if [[ -n "$1" && -d "$1" ]]; then DIR=${1:A}; shift; fi
+case "$1" in claude|codex|shell) AGENT=$1; shift;; agy|antigravity) AGENT=antigravity; shift;; esac
+PROMPT="$*"
+URL="den://open?folder=$(enc $DIR)"
+[[ -n $AGENT ]] && URL+="&agent=$AGENT"
+[[ -n $PROMPT ]] && URL+="&prompt=$(enc $PROMPT)"
+open "$URL"

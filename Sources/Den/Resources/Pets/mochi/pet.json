@@ -1,0 +1,2 @@
+{ "name": "Mochi", "fps": 3, "pixelArt": true, "tint": "#FF8A80",
+  "phrases": { "done": ["Blub! Done!", "Smooth swimming ✓"], "attention": ["Blub blub! Over here!", "Need a hand… er, fin"], "working": ["Swimming through it", "Bubbling along…"], "sleep": ["blub… zzz"] } }

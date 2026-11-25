@@ -1,0 +1,2 @@
+{ "name": "Byte", "fps": 3, "pixelArt": true, "tint": "#FF9F43",
+  "phrases": { "done": ["Purrfect!", "All done, meow", "Pounced on it ✓"], "attention": ["Mrrp? Need you!", "Hey hooman!"], "working": ["Kneading code…", "Paws on keys"], "sleep": ["purr… zzz"] } }

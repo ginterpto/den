@@ -1,0 +1,13 @@
+Generated the nine Mochi sprites one at a time with the built-in image tool and verified that each saved PNG is 1254 × 1254.
+
+1. [idle2.png](/Users/guytaieb/Developer/den/art_source/pets/raw/mochi/idle2.png)
+2. [thinking.png](/Users/guytaieb/Developer/den/art_source/pets/raw/mochi/thinking.png)
+3. [working.png](/Users/guytaieb/Developer/den/art_source/pets/raw/mochi/working.png)
+4. [working2.png](/Users/guytaieb/Developer/den/art_source/pets/raw/mochi/working2.png)
+5. [done.png](/Users/guytaieb/Developer/den/art_source/pets/raw/mochi/done.png)
+6. [attention.png](/Users/guytaieb/Developer/den/art_source/pets/raw/mochi/attention.png)
+7. [sleep.png](/Users/guytaieb/Developer/den/art_source/pets/raw/mochi/sleep.png)
+8. [walk1.png](/Users/guytaieb/Developer/den/art_source/pets/raw/mochi/walk1.png)
+9. [walk2.png](/Users/guytaieb/Developer/den/art_source/pets/raw/mochi/walk2.png)
+
+The prompts used your pose descriptions and the original Mochi sprite as the character reference. Each second animation frame also referenced its first frame. The PNGs are direct copies of the generator output. Their magenta backgrounds vary from exact `#FF00FF`, their palettes exceed 16 colors, and the leading-foot change between the walk frames is subtle.

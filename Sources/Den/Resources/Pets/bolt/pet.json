@@ -1,0 +1,2 @@
+{ "name": "Bolt", "fps": 3, "pixelArt": true, "tint": "#4DD0B5",
+  "phrases": { "done": ["TASK COMPLETE ✓", "Beep boop, done!"], "attention": ["ALERT: input required", "Beep! Human needed"], "working": ["Processing…", "Compiling thoughts"], "sleep": ["Low power mode… zzz"] } }

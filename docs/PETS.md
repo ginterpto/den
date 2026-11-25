@@ -1,0 +1,47 @@
+# Add your own pet
+
+**Drop images onto the pet** (or a folder of them) and Den turns them into a new pet and selects it. It also becomes the app icon.
+
+## What to provide
+
+One image is enough. More images make the pet more expressive. Name each file after the moment it shows:
+
+| File name | When it shows | Fallback |
+|---|---|---|
+| `idle.png` | Nothing is happening (**required**) | first image you drop |
+| `idle2.png`, `idle3.png` | Blink / fidget frames, flashed every few seconds | — |
+| `thinking.png` | An agent is thinking or planning | idle + 💭 badge |
+| `working.png`, `working2.png` … | An agent is running tools | idle + 🔨 badge |
+| `background.png` | Subagents / background tasks still running | working |
+| `attention.png` | A session needs you (permission, question) | idle + ❗ badge |
+| `done.png` | A session finished | idle + ✓ badge |
+| `sleep.png` | Everything quiet for 10 minutes | idle + zzz |
+| `walk1.png`, `walk2.png` | Wandering along the screen (draw it facing **right**) | idle |
+| `error.png` | Something failed | attention |
+
+Numbered files (`working_1.png`, `working-2.png`, `working3.png`) are frames of one animation, played in order. Aliases work too: `typing`, `alert`, `happy`, `nap`, `walking`…
+
+## Image tips
+
+- **PNG with a transparent background**, square, the character centred with its feet near the bottom edge.
+- Keep the same canvas size and character position in every frame so it doesn't jump.
+- Pixel art: small sizes (32–128 px) look crisp; Den scales them without blurring.
+- Animated GIFs work as single frames; split them into numbered PNGs for animation.
+
+## Optional `pet.json`
+
+```json
+{
+  "name": "Pixel",
+  "fps": 4,
+  "pixelArt": true,
+  "tint": "#7C8CFF",
+  "phrases": { "done": ["Woo!"], "attention": ["Psst!"] }
+}
+```
+
+`tint` colours the app-icon background. `phrases` replace what the pet says for `done`, `attention`, `working`, `thinking`, `sleep`, `idle`.
+
+Your pets live in `~/Library/Application Support/Den/Pets/<name>/`: edit the files there and pick the pet again to reload.
+
+The same guide is inside the app: right-click the pet → **How to Add a Pet…**
