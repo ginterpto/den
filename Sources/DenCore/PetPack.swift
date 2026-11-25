@@ -3,6 +3,8 @@ import Foundation
 /// The animations a pet can have. Any missing one falls back along `fallbacks`, ending at `idle`.
 public enum PetAnimation: String, CaseIterable, Codable, Sendable {
     case idle, thinking, working, background, attention, done, sleep, walk, error
+    /// Being dragged around by the user.
+    case grab
 
     /// File-name prefixes accepted for each animation (case-insensitive).
     public var aliases: [String] {
@@ -16,6 +18,7 @@ public enum PetAnimation: String, CaseIterable, Codable, Sendable {
         case .sleep: ["sleep", "sleeping", "nap"]
         case .walk: ["walk", "walking", "move"]
         case .error: ["error", "sad", "fail"]
+        case .grab: ["grab", "grabbed", "held", "dangle", "drag"]
         }
     }
 
@@ -25,6 +28,7 @@ public enum PetAnimation: String, CaseIterable, Codable, Sendable {
         case .background: [.working, .thinking]
         case .error: [.attention]
         case .walk: [.idle]
+        case .grab: [.attention]
         default: []
         }
     }

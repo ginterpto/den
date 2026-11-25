@@ -1,0 +1,7 @@
+Generated the three poses one at a time with the built-in image tool and verified that each saved file is a 1254 × 1254 PNG.
+
+- Surprised, dangling pose · [grab.png](/Users/guytaieb/Developer/den/art_source/pets/raw/mochi/grab.png)
+- Worried, flailing pose · [grab2.png](/Users/guytaieb/Developer/den/art_source/pets/raw/mochi/grab2.png)
+- Happy, arms-out pose · [grab3.png](/Users/guytaieb/Developer/den/art_source/pets/raw/mochi/grab3.png)
+
+I used the idle sprite as the character reference for all three poses and the first grab frame to align the next two. The prompts specified pure `#FF00FF` and a 12–16 color palette. I copied the generated PNGs as delivered, so those color constraints are unverified.

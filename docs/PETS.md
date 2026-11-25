@@ -17,6 +17,7 @@ One image is enough. More images make the pet more expressive. Name each file af
 | `done.png` | A session finished | idle + ✓ badge |
 | `sleep.png`, `sleep2.png` … | Nothing is running: the pet naps (frames play slowly, like breathing) | idle + zzz |
 | `error.png` | Something failed | attention |
+| `grab.png`, `grab2.png` … | Being dragged: frame 1 while held still, the rest flail faster the faster you carry it. Draw it dangling from the **top centre** | attention |
 
 Numbered files (`working_1.png`, `working-2.png`, `working3.png`) are frames of one animation, played in order. Aliases work too: `typing`, `alert`, `happy`, `nap`…
 
@@ -39,7 +40,7 @@ Numbered files (`working_1.png`, `working-2.png`, `working3.png`) are frames of 
 }
 ```
 
-`tint` colours the app-icon background. `phrases` replace what the pet says for `done`, `attention`, `working`, `thinking`, `sleep`, `idle`.
+`tint` colours the app-icon background. `phrases` replace what the pet says for `done`, `attention`, `working`, `thinking`, `sleep`, `idle`, `grab` (picked up) and `drop` (put down).
 
 Your pets live in `~/Library/Application Support/Den/Pets/<name>/`: edit the files there and pick the pet again to reload.
 

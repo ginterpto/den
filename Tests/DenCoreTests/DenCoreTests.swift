@@ -148,6 +148,9 @@ final class PetTests: XCTestCase {
         XCTAssertEqual(PetAnimation.classify(fileName: "Working_3.PNG")?.0, .working)
         XCTAssertEqual(PetAnimation.classify(fileName: "sleeping-1.gif")?.0, .sleep)
         XCTAssertEqual(PetAnimation.classify(fileName: "walk1.png")?.0, .walk)
+        XCTAssertEqual(PetAnimation.classify(fileName: "grab2.png")?.0, .grab)
+        XCTAssertEqual(PetAnimation.classify(fileName: "held_1.png")?.0, .grab)
+        XCTAssertEqual(PetAnimation.resolve(.grab, in: [.idle, .attention]), .attention)
         XCTAssertNil(PetAnimation.classify(fileName: "readme.txt"))
         XCTAssertNil(PetAnimation.classify(fileName: "cat.png"))
     }

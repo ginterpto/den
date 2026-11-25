@@ -71,7 +71,11 @@ public enum PetBrain {
         .background: ["Helpers are out", "Running in the back"],
         .sleep: ["zzz", "…zzz…"],
         .idle: ["Hi!", "What's next?", "Ready!"],
+        .grab: ["Wheee!", "Put me down!", "Where are we going?", "I can fly!", "Hey! Paws off!", "Weeeee!", "Not so fast!"],
     ]
+
+    /// What the pet says when it is put down (manifest key "drop").
+    public static let dropPhrases = ["Oof!", "Thanks for the ride!", "Again! Again!", "I'm dizzy…", "Safe landing ✓", "Phew."]
 
     /// A short exclamation for an event, preferring the pet's own phrases.
     public static func phrase(for a: PetAnimation, custom: [String: [String]]?, seed: Int) -> String {

@@ -1,0 +1,7 @@
+Generated and saved three separate 1254 × 1254 PNGs with the built-in image generation tool.
+
+- Surprised, dangling pose — [grab.png](/Users/guytaieb/Developer/den/art_source/pets/raw/byte/grab.png)
+- Worried, flailing pose — [grab2.png](/Users/guytaieb/Developer/den/art_source/pets/raw/byte/grab2.png)
+- Joyful, arms-out pose — [grab3.png](/Users/guytaieb/Developer/den/art_source/pets/raw/byte/grab3.png)
+
+I used `idle.png` as the reference for the first pose and `grab.png` for the next two to keep the top-center grab point consistent. The PNGs are direct copies of the generated outputs. I verified their dimensions and format. Exact `#FF00FF` uniformity and palette size remain unverified.

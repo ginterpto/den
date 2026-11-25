@@ -11,6 +11,14 @@ final class PetState {
     var bubble: Bubble?
     var expanded = false
     var dropTargeted = false
+    /// Being dragged by the user.
+    var grabbed = false
+    /// Pendulum angle in degrees while dangling (and while settling after release).
+    var swing = 0.0
+    /// How fast the pet is being carried (points per second), drives the flailing.
+    var carrySpeed = 0.0
+    /// When the pet was last put down, for the landing squash.
+    var landedAt = Date.distantPast
     /// Increments on every reaction so the view can play a hop.
     var hop = 0
 
@@ -22,7 +30,7 @@ final class PetState {
         var id = UUID()
     }
 
-    var animation: PetAnimation { reaction ?? mood.animation }
+    var animation: PetAnimation { grabbed ? .grab : (reaction ?? mood.animation) }
 }
 
 /// Owns the floating, always-on-top, click-through-where-transparent pet window.
@@ -104,6 +112,76 @@ final class PetState {
     }
 
     var windowOrigin: NSPoint { panel?.frame.origin ?? .zero }
+
+    // MARK: Grab & swing
+
+    private var physicsTimer: Timer?
+    private var lastX = 0.0, lastY = 0.0, lastVX = 0.0, accelX = 0.0, angularVelocity = 0.0
+    private var lastTick = Date()
+    private var grabBubbleShown = false
+
+    func beginGrab() {
+        state.grabbed = true
+        state.expanded = false
+        let o = windowOrigin
+        lastX = o.x; lastY = o.y; lastVX = 0; accelX = 0
+        lastTick = Date()
+        NSCursor.closedHand.set()
+        // A quip, unless the bubble is telling the user something about a session.
+        grabBubbleShown = false
+        if state.bubble?.sessionId == nil {
+            let pack = PetLibrary.shared.current
+            say(PetBrain.phrase(for: .grab, custom: pack?.manifest.phrases, seed: Int.random(in: 0..<1000)), for: 2.2)
+            grabBubbleShown = true
+        }
+        startPhysics()
+    }
+
+    func endGrab() {
+        state.grabbed = false
+        state.landedAt = Date()
+        state.carrySpeed = 0
+        NSCursor.openHand.set()
+        if grabBubbleShown || state.bubble == nil {
+            let pack = PetLibrary.shared.current
+            let list = pack?.manifest.phrases?["drop"] ?? PetBrain.dropPhrases
+            say(list.randomElement() ?? "Oof!", for: 2)
+        }
+        saveOrigin()
+    }
+
+    private func startPhysics() {
+        guard physicsTimer == nil else { return }
+        physicsTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.stepPhysics() }
+        }
+    }
+
+    /// Damped pendulum hanging from the cursor: accelerating the hand sideways swings the body the other way.
+    private func stepPhysics() {
+        let now = Date()
+        let dt = min(1.0 / 20, max(1.0 / 240, now.timeIntervalSince(lastTick)))
+        lastTick = now
+        let o = windowOrigin
+        let vx = (o.x - lastX) / dt, vy = (o.y - lastY) / dt
+        lastX = o.x; lastY = o.y
+        if state.grabbed {
+            accelX = accelX * 0.6 + ((vx - lastVX) / dt) * 0.4
+            state.carrySpeed = state.carrySpeed * 0.8 + hypot(vx, vy) * 0.2
+        } else {
+            accelX = 0
+        }
+        lastVX = vx
+        let k = 55.0, damping = state.grabbed ? 4.5 : 7.0, drive = 5.0
+        angularVelocity += (-k * state.swing - damping * angularVelocity + accelX * drive / 10) * dt
+        state.swing = max(-55, min(55, state.swing + angularVelocity * dt))
+        if !state.grabbed && abs(state.swing) < 0.2 && abs(angularVelocity) < 0.5 {
+            state.swing = 0
+            angularVelocity = 0
+            physicsTimer?.invalidate()
+            physicsTimer = nil
+        }
+    }
 
     // MARK: Mood & reactions
 

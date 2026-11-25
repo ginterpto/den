@@ -45,11 +45,13 @@ struct PetView: View {
             let t = ctx.date.timeIntervalSinceReferenceDate
             let anim = state.animation
             let pack = library.current
-            let motion = Motion.for(anim, t: t, sinceHop: ctx.date.timeIntervalSince(hopStart))
+            var motion = Motion.for(anim, t: t, sinceHop: ctx.date.timeIntervalSince(hopStart))
+            let _ = motion.applyGrab(grabbed: state.grabbed, swing: state.swing, speed: state.carrySpeed, t: t,
+                                     sinceLanding: ctx.date.timeIntervalSince(state.landedAt), size: petSize)
             ZStack(alignment: .bottom) {
                 // Ground shadow shrinks as the pet hops.
-                Ellipse().fill(.black.opacity(0.28))
-                    .frame(width: petSize * 0.55 * (1 - min(0.4, -motion.y / 60)), height: petSize * 0.09)
+                Ellipse().fill(.black.opacity(state.grabbed ? 0.14 : 0.28))
+                    .frame(width: petSize * 0.55 * (1 - min(0.5, -motion.y / 60)), height: petSize * 0.09)
                     .blur(radius: 2)
                     .offset(y: 2)
                 if let pack, let img = frame(pack: pack, anim: anim, t: t) {
@@ -59,7 +61,7 @@ struct PetView: View {
                         .aspectRatio(contentMode: .fit)
                         .frame(width: petSize, height: petSize)
                         .scaleEffect(x: motion.scaleX, y: motion.scaleY, anchor: .bottom)
-                        .rotationEffect(.degrees(motion.rotation), anchor: .bottom)
+                        .rotationEffect(.degrees(motion.rotation), anchor: motion.hangFromTop ? .top : .bottom)
                         .offset(x: motion.x, y: motion.y)
                         .overlay(alignment: .topTrailing) { badge(pack: pack, anim: anim, t: t) }
                         .shadow(color: state.dropTargeted ? Color.accentColor : .clear, radius: 12)
@@ -90,6 +92,16 @@ struct PetView: View {
             guard frames.count > 1 else { return frames[0] }
             let seq = Array(frames.indices) + frames.indices.dropFirst().dropLast().reversed()
             return frames[seq[Int(t / 0.9) % seq.count]]
+        }
+        if anim == .grab {
+            // Held still: the surprised dangle. Carried around: flail / fly, faster with speed.
+            guard frames.count > 1 else { return frames[0] }
+            if state.carrySpeed < 120 {
+                return t.truncatingRemainder(dividingBy: 2.2) < 1.6 ? frames[0] : frames[1]
+            }
+            let flail = Array(frames.dropFirst())
+            let fps = min(14, 5 + state.carrySpeed / 150)
+            return flail[Int(t * fps) % flail.count]
         }
         if anim == .idle {
             // Extra idle frames are blinks/fidgets: show them briefly every few seconds.
@@ -123,7 +135,8 @@ struct PetView: View {
     }
 
     private func status(for a: PetAnimation) -> SessionStatus {
-        switch a {
+        if a == .grab { return .attention }
+        return switch a {
         case .thinking: .thinking
         case .working: .working
         case .background: .background
@@ -137,6 +150,40 @@ struct PetView: View {
 /// Procedural motion layered on top of frame animation, so even a single-image pet feels alive.
 struct Motion {
     var x = 0.0, y = 0.0, rotation = 0.0, scaleX = 1.0, scaleY = 1.0
+    var hangFromTop = false
+
+    /// Dangling from the cursor while grabbed, then a squash-and-bounce landing.
+    @discardableResult
+    mutating func applyGrab(grabbed: Bool, swing: Double, speed: Double, t: Double, sinceLanding: Double, size: Double) -> Bool {
+        if grabbed || abs(swing) > 0.2 {
+            hangFromTop = true
+            rotation = swing
+            x = 0
+        }
+        if grabbed {
+            // Lifted off the ground and stretched a little by its own weight, wiggling when carried fast.
+            y = -size * 0.16
+            scaleY = 1.06 + min(0.06, speed / 6000)
+            scaleX = 0.96 + sin(t * 22) * min(0.03, speed / 20000)
+            return true
+        }
+        if sinceLanding < 0.55 {
+            // Drop (0–0.1 s), squash on impact, spring back with a small overshoot.
+            let lift = size * 0.16
+            if sinceLanding < 0.1 {
+                y = -lift * (1 - sinceLanding / 0.1)
+                scaleY = 1.06
+            } else {
+                let p = (sinceLanding - 0.1) / 0.45
+                let squash = exp(-5 * p) * cos(p * .pi * 3.2)
+                scaleY = 1 - 0.22 * squash
+                scaleX = 1 + 0.16 * squash
+                y = 0
+            }
+            return true
+        }
+        return false
+    }
 
     static func `for`(_ a: PetAnimation, t: Double, sinceHop: Double) -> Motion {
         var m = Motion()
@@ -162,6 +209,8 @@ struct Motion {
             m.scaleY = 1 + sin(t * 1.1) * 0.03
         case .walk:
             m.y = -abs(sin(t * 9)) * 3
+        case .grab:
+            break
         }
         // A one-off hop when something happens (squash, then stretch up).
         if sinceHop < 0.5 {
@@ -355,6 +404,10 @@ struct PetMouseCatcher: NSViewRepresentable {
 
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+        override func resetCursorRects() {
+            addCursorRect(bounds, cursor: .openHand)
+        }
+
         // Let right-clicks through to SwiftUI's context menu.
         override func hitTest(_ point: NSPoint) -> NSView? {
             if let t = NSApp.currentEvent?.type, t == .rightMouseDown || t == .rightMouseUp { return nil }
@@ -372,13 +425,14 @@ struct PetMouseCatcher: NSViewRepresentable {
                 let dx = now.x - startMouse.x, dy = now.y - startMouse.y
                 if e.type == .leftMouseUp { break }
                 if !dragged && hypot(dx, dy) < 3 { continue }
-                dragged = true
                 MainActor.assumeIsolated {
+                    if !dragged { controller.beginGrab() }
                     controller.move(to: NSPoint(x: startOrigin.x + dx, y: startOrigin.y + dy))
                 }
+                dragged = true
             }
             MainActor.assumeIsolated {
-                if dragged { controller.saveOrigin() } else { controller.primaryClick() }
+                if dragged { controller.endGrab() } else { controller.primaryClick() }
             }
         }
     }
