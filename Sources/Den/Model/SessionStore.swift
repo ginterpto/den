@@ -233,7 +233,7 @@ final class SessionStore {
 
     func scanText(_ text: String, for s: Session) {
         let refs = PathExtractor.references(in: text, bases: bases(s))
-        if !refs.isEmpty { s.references.add(refs) }
+        if !refs.isEmpty { s.addReferences(refs) }
     }
 
     private func scanTranscript(_ s: Session) {

@@ -29,15 +29,15 @@ enum Git {
     }
 
     static func snapshot(of dir: String) -> GitSnapshot? {
-        guard let info = run(["rev-parse", "--abbrev-ref", "HEAD", "--show-toplevel", "--git-dir", "--git-common-dir"], in: dir)
-        else { return nil }
+        // These work in a fresh repo with no commits too (unlike --abbrev-ref HEAD).
+        guard let info = run(["rev-parse", "--show-toplevel", "--git-dir", "--git-common-dir"], in: dir) else { return nil }
         let lines = info.components(separatedBy: "\n")
-        guard lines.count >= 4 else { return nil }
-        var branch = lines[0]
-        let top = lines[1]
+        guard lines.count >= 3 else { return nil }
+        let top = lines[0]
         func abs(_ p: String) -> String { p.hasPrefix("/") ? (p as NSString).standardizingPath : ((dir as NSString).appendingPathComponent(p) as NSString).standardizingPath }
-        let gitDir = abs(lines[2]), common = abs(lines[3])
-        if branch == "HEAD", let sha = run(["rev-parse", "--short", "HEAD"], in: dir) { branch = "detached @\(sha)" }
+        let gitDir = abs(lines[1]), common = abs(lines[2])
+        var branch = run(["symbolic-ref", "--short", "-q", "HEAD"], in: dir) ?? ""
+        if branch.isEmpty { branch = run(["rev-parse", "--short", "HEAD"], in: dir).map { "detached @\($0)" } ?? "HEAD" }
         let worktree: String? = gitDir != common ? top.lastPathComponent : nil
         // For a worktree, name the repo after the main checkout, not the worktree folder.
         let root = worktree != nil ? (common as NSString).deletingLastPathComponent : top

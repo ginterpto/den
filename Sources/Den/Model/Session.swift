@@ -152,7 +152,9 @@ final class Session: Identifiable {
     }
 
     func addReferences(_ paths: [String]) {
+        // Resolve symlinks (/tmp → /private/tmp) so one file is one card.
         let usable = paths.filter { ReferenceKind.of(path: $0) != nil && FileManager.default.fileExists(atPath: $0) }
+            .map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }
         if !usable.isEmpty { references.add(usable) }
     }
 

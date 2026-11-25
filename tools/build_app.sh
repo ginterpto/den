@@ -57,5 +57,5 @@ if [[ " $* " == *" --install "* ]]; then
   $LSREG -u $APP >/dev/null 2>&1 || true
   $LSREG -f ~/Applications/Den.app >/dev/null 2>&1 || true
   echo "Installed ~/Applications/Den.app"
-  open ~/Applications/Den.app
+  if [[ " $* " == *" --background "* ]]; then open -g ~/Applications/Den.app; else open ~/Applications/Den.app; fi
 fi
