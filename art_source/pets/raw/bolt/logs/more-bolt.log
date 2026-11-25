@@ -1,0 +1,12 @@
+Generated eight Bolt frames one at a time with the built-in image generation tool and verified that each saved file is a 1254 × 1254 PNG.
+
+- [sleep2.png](/Users/guytaieb/Developer/den/art_source/pets/raw/bolt/sleep2.png)
+- [sleep3.png](/Users/guytaieb/Developer/den/art_source/pets/raw/bolt/sleep3.png)
+- [idle3.png](/Users/guytaieb/Developer/den/art_source/pets/raw/bolt/idle3.png)
+- [thinking2.png](/Users/guytaieb/Developer/den/art_source/pets/raw/bolt/thinking2.png)
+- [working3.png](/Users/guytaieb/Developer/den/art_source/pets/raw/bolt/working3.png)
+- [done2.png](/Users/guytaieb/Developer/den/art_source/pets/raw/bolt/done2.png)
+- [attention2.png](/Users/guytaieb/Developer/den/art_source/pets/raw/bolt/attention2.png)
+- [background.png](/Users/guytaieb/Developer/den/art_source/pets/raw/bolt/background.png)
+
+Each prompt used the supplied Bolt reference, the requested retro pixel-art direction, and the corresponding pose and props. Sampled background pixels varied from `#FF00FF` in all eight files, so the exact chroma-key requirement remains unmet.

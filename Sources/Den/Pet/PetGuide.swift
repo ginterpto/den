@@ -30,18 +30,17 @@ import DenCore
 
     | File name | When it shows | Fallback |
     |---|---|---|
-    | `idle.png` | Nothing is happening (**required**) | first image you drop |
+    | `idle.png` | Base look, used for the app icon and as every fallback (**required**) | first image you drop |
     | `idle2.png`, `idle3.png` | Blink / fidget frames, flashed every few seconds | — |
     | `thinking.png` | An agent is thinking or planning | idle + 💭 badge |
     | `working.png`, `working2.png` … | An agent is running tools | idle + 🔨 badge |
     | `background.png` | Subagents / background tasks still running | working |
     | `attention.png` | A session needs you (permission, question) | idle + ❗ badge |
     | `done.png` | A session finished | idle + ✓ badge |
-    | `sleep.png` | Everything quiet for 10 minutes | idle + zzz |
-    | `walk1.png`, `walk2.png` | Wandering along the screen (draw it facing **right**) | idle |
+    | `sleep.png`, `sleep2.png` … | Nothing is running: the pet naps (frames play slowly, like breathing) | idle + zzz |
     | `error.png` | Something failed | attention |
 
-    Numbered files (`working_1.png`, `working-2.png`, `working3.png`) are frames of one animation, played in order. Aliases work too: `typing`, `alert`, `happy`, `nap`, `walking`…
+    Numbered files (`working_1.png`, `working-2.png`, `working3.png`) are frames of one animation, played in order. Aliases work too: `typing`, `alert`, `happy`, `nap`…
 
     ## Image tips
 

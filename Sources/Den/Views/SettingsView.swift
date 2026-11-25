@@ -11,7 +11,6 @@ struct SettingsView: View {
     @AppStorage("petSounds") private var sounds = true
     @AppStorage("codexHooks") private var codexHooks = false
     @AppStorage("petSize") private var petSize = 96.0
-    @AppStorage("petWander") private var wander = true
     @AppStorage("petBubbles") private var bubbles = true
     @AppStorage("menuBarExtra") private var menuBarExtra = true
 
@@ -51,7 +50,6 @@ struct SettingsView: View {
                         Text("Small").tag(64.0); Text("Medium").tag(96.0); Text("Large").tag(128.0); Text("Huge").tag(168.0)
                     }
                     Toggle("Show pet", isOn: Binding(get: { PetController.shared.isVisible }, set: { $0 ? PetController.shared.show() : PetController.shared.hide() }))
-                    Toggle("Wander around when idle", isOn: $wander)
                     Toggle("Speech bubbles", isOn: $bubbles)
                 }
                 Section("Your pets") {

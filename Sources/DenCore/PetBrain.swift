@@ -28,9 +28,6 @@ public struct PetMood: Equatable, Sendable {
 }
 
 public enum PetBrain {
-    /// After this long with nothing busy and nothing new, the pet falls asleep.
-    public static let sleepAfter: TimeInterval = 10 * 60
-
     public static func mood(for sessions: [PetSessionInfo], now: Date = Date(), lastUserActivity: Date) -> PetMood {
         var counts: [SessionStatus: Int] = [:]
         for s in sessions { counts[s.status, default: 0] += 1 }
@@ -61,13 +58,9 @@ public enum PetBrain {
         if live.contains(where: { $0.status == .background }) {
             return PetMood(animation: .background, headline: parts.joined(separator: " · "), focus: nil, counts: counts)
         }
-        let lastChange = live.map(\.statusSince).max() ?? .distantPast
-        let quiet = now.timeIntervalSince(max(lastChange, lastUserActivity))
-        if quiet > sleepAfter {
-            return PetMood(animation: .sleep, headline: live.isEmpty ? "No sessions · zzz" : "All quiet · zzz", focus: nil, counts: counts)
-        }
-        let headline = live.isEmpty ? "No sessions yet" : "\(live.count) idle · ready when you are"
-        return PetMood(animation: .idle, headline: headline, focus: nil, counts: counts)
+        // Nothing to do: the pet naps until something happens.
+        let headline = live.isEmpty ? "No sessions · zzz" : "\(live.count) idle · zzz"
+        return PetMood(animation: .sleep, headline: headline, focus: nil, counts: counts)
     }
 
     static let defaultPhrases: [PetAnimation: [String]] = [

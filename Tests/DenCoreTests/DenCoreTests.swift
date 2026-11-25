@@ -174,6 +174,10 @@ final class PetTests: XCTestCase {
         m = PetBrain.mood(for: [.init(id: a, name: "den", status: .idle, statusSince: now.addingTimeInterval(-3600))],
                           now: now, lastUserActivity: now.addingTimeInterval(-3600))
         XCTAssertEqual(m.animation, .sleep)
+        m = PetBrain.mood(for: [.init(id: a, name: "den", status: .idle, statusSince: now)], now: now, lastUserActivity: now)
+        XCTAssertEqual(m.animation, .sleep, "idle means asleep, right away")
+        m = PetBrain.mood(for: [], now: now, lastUserActivity: now)
+        XCTAssertEqual(m.animation, .sleep)
         m = PetBrain.mood(for: [.init(id: a, name: "den", status: .done, statusSince: now)], now: now, lastUserActivity: now)
         XCTAssertEqual(m.animation, .done)
         XCTAssertEqual(m.focus, a)

@@ -10,7 +10,6 @@ struct PetView: View {
     @AppStorage("petSize") private var petSize = 96.0
     @Environment(\.openWindow) private var openWindow
     @State private var hover = false
-    @State private var lastDrag: CGSize = .zero
     @State private var hopStart = Date.distantPast
 
     private var state: PetState { controller.state }
@@ -59,7 +58,7 @@ struct PetView: View {
                         .interpolation(pack.pixelArt ? .none : .high)
                         .aspectRatio(contentMode: .fit)
                         .frame(width: petSize, height: petSize)
-                        .scaleEffect(x: (state.facingLeft && anim == .walk ? -1 : 1) * motion.scaleX, y: motion.scaleY, anchor: .bottom)
+                        .scaleEffect(x: motion.scaleX, y: motion.scaleY, anchor: .bottom)
                         .rotationEffect(.degrees(motion.rotation), anchor: .bottom)
                         .offset(x: motion.x, y: motion.y)
                         .overlay(alignment: .topTrailing) { badge(pack: pack, anim: anim, t: t) }
@@ -73,13 +72,8 @@ struct PetView: View {
         .frame(width: petSize + 40, height: petSize + 8)
         .contentShape(Rectangle())
         .onHover { h in withAnimation(.easeInOut(duration: 0.15)) { hover = h } }
-        .onTapGesture { controller.primaryClick() }
-        .gesture(DragGesture(minimumDistance: 3)
-            .onChanged { g in
-                controller.drag(by: CGSize(width: g.translation.width - lastDrag.width, height: g.translation.height - lastDrag.height))
-                lastDrag = g.translation
-            }
-            .onEnded { _ in lastDrag = .zero; controller.saveOrigin() })
+        // Click and drag are handled natively in screen coordinates (see PetMouseCatcher).
+        .overlay { PetMouseCatcher(controller: controller) }
         .onDrop(of: [.fileURL], isTargeted: Binding(get: { state.dropTargeted }, set: { state.dropTargeted = $0 })) { providers in
             loadURLs(providers) { controller.importDropped($0) }
             return true
@@ -91,7 +85,13 @@ struct PetView: View {
     private func frame(pack: PetPack, anim: PetAnimation, t: Double) -> NSImage? {
         let frames = pack.frames(for: anim)
         guard !frames.isEmpty else { return nil }
-        if anim == .idle || anim == .sleep {
+        if anim == .sleep {
+            // Slow breathing: ping-pong through the sleep frames.
+            guard frames.count > 1 else { return frames[0] }
+            let seq = Array(frames.indices) + frames.indices.dropFirst().dropLast().reversed()
+            return frames[seq[Int(t / 0.9) % seq.count]]
+        }
+        if anim == .idle {
             // Extra idle frames are blinks/fidgets: show them briefly every few seconds.
             guard frames.count > 1 else { return frames[0] }
             let cycle = t.truncatingRemainder(dividingBy: 3.4)
@@ -99,8 +99,7 @@ struct PetView: View {
             if frames.count > 2, cycle > 1.7 && cycle < 1.9 { return frames[2] }
             return frames[0]
         }
-        let fps = anim == .walk ? max(pack.fps * 2, 6) : pack.fps
-        return frames[Int(t * fps) % frames.count]
+        return frames[Int(t * pack.fps) % frames.count]
     }
 
     /// When a pack lacks art for a state, a small badge says it instead.
@@ -283,7 +282,6 @@ struct PetMenu: View {
     @Environment(PetLibrary.self) private var library
     @Environment(\.openWindow) private var openWindow
     @AppStorage("petSize") private var petSize = 96.0
-    @AppStorage("petWander") private var wander = true
     @AppStorage("petBubbles") private var bubbles = true
     @AppStorage("petSounds") private var sounds = true
 
@@ -300,7 +298,6 @@ struct PetMenu: View {
                 Button((petSize == v ? "✓ " : "    ") + name) { petSize = v }
             }
         }
-        Toggle("Wander around", isOn: $wander)
         Toggle("Speech bubbles", isOn: $bubbles)
         Toggle("Sounds", isOn: $sounds)
         Divider()
@@ -337,6 +334,52 @@ struct PetToggleButton: View {
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
             let v = PetController.shared.isVisible
             if v != visible { visible = v }
+        }
+    }
+}
+
+/// Transparent layer over the pet that turns a mouse press into either a click or a window drag.
+/// Dragging follows the cursor in screen coordinates, so the pet can go anywhere, on any display.
+struct PetMouseCatcher: NSViewRepresentable {
+    let controller: PetController
+
+    func makeNSView(context: Context) -> CatcherView {
+        let v = CatcherView()
+        v.controller = controller
+        return v
+    }
+    func updateNSView(_ v: CatcherView, context: Context) { v.controller = controller }
+
+    final class CatcherView: NSView {
+        weak var controller: PetController?
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        // Let right-clicks through to SwiftUI's context menu.
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            if let t = NSApp.currentEvent?.type, t == .rightMouseDown || t == .rightMouseUp { return nil }
+            if NSApp.currentEvent?.modifierFlags.contains(.control) == true { return nil }
+            return super.hitTest(point)
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            guard let window, let controller else { return }
+            let startMouse = NSEvent.mouseLocation
+            let startOrigin = window.frame.origin
+            var dragged = false
+            while let e = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+                let now = NSEvent.mouseLocation
+                let dx = now.x - startMouse.x, dy = now.y - startMouse.y
+                if e.type == .leftMouseUp { break }
+                if !dragged && hypot(dx, dy) < 3 { continue }
+                dragged = true
+                MainActor.assumeIsolated {
+                    controller.move(to: NSPoint(x: startOrigin.x + dx, y: startOrigin.y + dy))
+                }
+            }
+            MainActor.assumeIsolated {
+                if dragged { controller.saveOrigin() } else { controller.primaryClick() }
+            }
         }
     }
 }

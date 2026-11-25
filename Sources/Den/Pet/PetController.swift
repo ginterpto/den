@@ -10,8 +10,6 @@ final class PetState {
     var reaction: PetAnimation?
     var bubble: Bubble?
     var expanded = false
-    var walking = false
-    var facingLeft = false
     var dropTargeted = false
     /// Increments on every reaction so the view can play a hop.
     var hop = 0
@@ -24,10 +22,7 @@ final class PetState {
         var id = UUID()
     }
 
-    var animation: PetAnimation {
-        if walking { return .walk }
-        return reaction ?? mood.animation
-    }
+    var animation: PetAnimation { reaction ?? mood.animation }
 }
 
 /// Owns the floating, always-on-top, click-through-where-transparent pet window.
@@ -37,7 +32,6 @@ final class PetState {
     let state = PetState()
     private var panel: NSPanel?
     private var moodTimer: Timer?
-    private var wanderTimer: Timer?
     private var reactionWork: DispatchWorkItem?
     private var bubbleWork: DispatchWorkItem?
     private var lastAnimation: PetAnimation = .idle
@@ -51,7 +45,6 @@ final class PetState {
         moodTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.updateMood() }
         }
-        scheduleWander()
         updateMood()
     }
 
@@ -105,12 +98,12 @@ final class PetState {
         UserDefaults.standard.set(o.y, forKey: "petY")
     }
 
-    /// Moves the window by a drag delta (from the SwiftUI gesture).
-    func drag(by delta: CGSize) {
-        guard let p = panel else { return }
-        stopWalking()
-        p.setFrameOrigin(NSPoint(x: p.frame.origin.x + delta.width, y: p.frame.origin.y - delta.height))
+    /// Moves the window so its origin is at a screen point (from the pet's mouse tracking).
+    func move(to origin: NSPoint) {
+        panel?.setFrameOrigin(origin)
     }
+
+    var windowOrigin: NSPoint { panel?.frame.origin ?? .zero }
 
     // MARK: Mood & reactions
 
@@ -158,7 +151,6 @@ final class PetState {
     }
 
     func playReaction(_ a: PetAnimation, seconds: Double) {
-        stopWalking()
         state.reaction = a
         state.hop += 1
         reactionWork?.cancel()
@@ -181,48 +173,6 @@ final class PetState {
         NSApp.activate(ignoringOtherApps: true)
         for w in NSApp.windows where w.identifier?.rawValue == "main" || w.title == "Den" { w.makeKeyAndOrderFront(nil) }
         if let id { SessionStore.shared.select(id) }
-    }
-
-    // MARK: Wandering
-
-    private func scheduleWander() {
-        wanderTimer?.invalidate()
-        wanderTimer = Timer.scheduledTimer(withTimeInterval: Double.random(in: 25...60), repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.maybeWander()
-                self?.scheduleWander()
-            }
-        }
-    }
-
-    private func maybeWander() {
-        guard UserDefaults.standard.object(forKey: "petWander") as? Bool ?? true,
-              let p = panel, p.isVisible, state.reaction == nil, !state.expanded, state.bubble == nil,
-              [.idle, .done].contains(state.mood.animation),
-              let screen = p.screen ?? NSScreen.main else { return }
-        let vf = screen.visibleFrame
-        let distance = Double.random(in: 60...220) * (Bool.random() ? 1 : -1)
-        var target = p.frame.origin.x + distance
-        target = min(vf.maxX - p.frame.width, max(vf.minX, target))
-        guard abs(target - p.frame.origin.x) > 20 else { return }
-        state.facingLeft = target < p.frame.origin.x
-        state.walking = true
-        let speed = 45.0 // points per second
-        let start = p.frame.origin.x
-        let duration = abs(target - start) / speed
-        let began = Date()
-        Timer.scheduledTimer(withTimeInterval: 1 / 30, repeats: true) { [weak self] t in
-            MainActor.assumeIsolated {
-                guard let self, self.state.walking, let p = self.panel else { t.invalidate(); return }
-                let f = min(1, Date().timeIntervalSince(began) / duration)
-                p.setFrameOrigin(NSPoint(x: start + (target - start) * f, y: p.frame.origin.y))
-                if f >= 1 { t.invalidate(); self.stopWalking(); self.saveOrigin() }
-            }
-        }
-    }
-
-    func stopWalking() {
-        if state.walking { state.walking = false }
     }
 
     // MARK: Drop to import a pet
