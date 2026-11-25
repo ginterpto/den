@@ -7,6 +7,7 @@ struct MainView: View {
     @AppStorage("sidebarWidth") private var sidebarWidth = 270.0
     @AppStorage("refsWidth") private var refsWidth = 360.0
     @AppStorage("refsVisible") private var refsVisible = true
+    @AppStorage(Theme.backgroundKey) private var backgroundHex = Theme.defaultBackgroundHex  // re-render on change
 
     var body: some View {
         @Bindable var store = store
@@ -59,6 +60,7 @@ struct SessionDetailView: View {
     let session: Session
     @Binding var refsVisible: Bool
     @AppStorage("shellHeight") private var shellHeight = 220.0
+    @AppStorage(Theme.backgroundKey) private var backgroundHex = Theme.defaultBackgroundHex  // re-render on change
 
     var body: some View {
         VStack(spacing: 0) {

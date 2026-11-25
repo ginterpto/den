@@ -51,6 +51,8 @@ final class Session: Identifiable {
     @ObservationIgnored var shell: DenTerminalView?
     @ObservationIgnored var eventsOffset: UInt64 = 0
     @ObservationIgnored var transcriptOffsets: [String: UInt64] = [:]
+    /// A transcript scan is running in the background; further hook events wait for it.
+    @ObservationIgnored var transcriptScanPending = false
     @ObservationIgnored var lastScan = Date.distantPast
     @ObservationIgnored var lastGitRefresh = Date.distantPast
     @ObservationIgnored fileprivate var delegateBox: TerminalDelegateBox?

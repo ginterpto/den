@@ -9,8 +9,21 @@ enum Theme {
         "#5BD999", "#3CCFCF", "#4DA8FF", "#9AA4B2",
     ]
 
-    static let windowBackground = Color(nsColor: NSColor(srgbRed: 0.075, green: 0.078, blue: 0.094, alpha: 1))
-    static let terminalBackground = NSColor(srgbRed: 0.075, green: 0.078, blue: 0.094, alpha: 1)
+    /// Background shades offered in Settings → Appearance (any colour works via the custom picker).
+    /// The UI stays light-on-dark, so these run from the original near-black up to a medium grey.
+    static let backgroundPresets: [(name: String, hex: String)] = [
+        ("Midnight", "#131418"), ("Charcoal", "#1C1E24"), ("Graphite", "#25282F"),
+        ("Slate", "#2E323A"), ("Steel", "#3A3F48"), ("Ash", "#474C56"),
+    ]
+    static let defaultBackgroundHex = "#131418"
+    static let backgroundKey = "backgroundHex"
+
+    /// The user's chosen background (Settings → Appearance), shared by the window chrome and terminals.
+    static var terminalBackground: NSColor {
+        NSColor(hex: UserDefaults.standard.string(forKey: backgroundKey) ?? defaultBackgroundHex)
+            ?? NSColor(hex: defaultBackgroundHex)!
+    }
+    static var windowBackground: Color { Color(nsColor: terminalBackground) }
     static let terminalForeground = NSColor(srgbRed: 0.86, green: 0.87, blue: 0.90, alpha: 1)
     static let panelBackground = Color.white.opacity(0.03)
     static let hairline = Color.white.opacity(0.08)

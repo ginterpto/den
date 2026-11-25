@@ -236,19 +236,42 @@ final class SessionStore {
         if !refs.isEmpty { s.addReferences(refs) }
     }
 
+    private static let scanQueue = DispatchQueue(label: "den.transcript-scan", qos: .utility)
+
+    /// Reads what the transcript gained since the last scan and extracts paths, off the main thread:
+    /// transcripts run to hundreds of MB, and scanning them here used to freeze the app.
     private func scanTranscript(_ s: Session) {
-        guard let path = s.activity.transcriptPath, let h = FileHandle(forReadingAtPath: path) else { return }
-        defer { try? h.close() }
-        let size = (try? h.seekToEnd()) ?? 0
-        var off = s.transcriptOffsets[path] ?? max(0, size > 2_000_000 ? size - 2_000_000 : 0)
-        if off > size { off = 0 }
-        try? h.seek(toOffset: off)
-        guard let data = try? h.readToEnd(), !data.isEmpty else { return }
-        s.transcriptOffsets[path] = off + UInt64(data.count)
-        var text = String(decoding: data, as: UTF8.self)
-        text = text.replacingOccurrences(of: "\\n", with: "\n").replacingOccurrences(of: "\\\"", with: "\"")
-            .replacingOccurrences(of: "\\/", with: "/").replacingOccurrences(of: "\\t", with: " ")
-        scanText(text, for: s)
+        guard let path = s.activity.transcriptPath, !s.transcriptScanPending else { return }
+        s.transcriptScanPending = true
+        let known = s.transcriptOffsets[path]
+        let bases = bases(s)
+        Self.scanQueue.async {
+            var newOffset: UInt64?
+            var refs: [String] = []
+            if let h = FileHandle(forReadingAtPath: path) {
+                defer { try? h.close() }
+                let size = (try? h.seekToEnd()) ?? 0
+                var off = known ?? (size > 2_000_000 ? size - 2_000_000 : 0)
+                if off > size { off = 0 }
+                // Never chew through more than 2 MB per event, even after a long gap.
+                if size - off > 2_000_000 { off = size - 2_000_000 }
+                try? h.seek(toOffset: off)
+                if let data = try? h.readToEnd(), !data.isEmpty {
+                    newOffset = off + UInt64(data.count)
+                    var text = String(decoding: data, as: UTF8.self)
+                    text = text.replacingOccurrences(of: "\\n", with: "\n").replacingOccurrences(of: "\\\"", with: "\"")
+                        .replacingOccurrences(of: "\\/", with: "/").replacingOccurrences(of: "\\t", with: " ")
+                    refs = PathExtractor.references(in: text, bases: bases)
+                }
+            }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    s.transcriptScanPending = false
+                    if let newOffset { s.transcriptOffsets[path] = newOffset }
+                    if !refs.isEmpty { s.addReferences(refs) }
+                }
+            }
+        }
     }
 
     // MARK: Ticking
