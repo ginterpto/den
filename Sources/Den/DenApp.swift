@@ -91,7 +91,7 @@ struct DenCommands: Commands {
             }
             Divider()
             Button("Toggle Plain Terminal") { store.selected?.showShell.toggle() }.keyboardShortcut("j")
-            Button("Toggle References") {
+            Button("Toggle Side Panel") {
                 let d = UserDefaults.standard
                 d.set(!(d.object(forKey: "refsVisible") as? Bool ?? true), forKey: "refsVisible")
             }

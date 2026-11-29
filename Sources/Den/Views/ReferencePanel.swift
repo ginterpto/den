@@ -9,6 +9,8 @@ struct ReferencePanel: View {
     @Environment(SessionStore.self) private var store
     let session: Session
     @Binding var visible: Bool
+    @Binding var tab: String
+    var showTabs = false
     @AppStorage("refsFilter") private var filter = "all"
     @AppStorage(Theme.backgroundKey) private var backgroundHex = Theme.defaultBackgroundHex  // re-render on change
     @State private var viewing: String?
@@ -27,7 +29,7 @@ struct ReferencePanel: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Text("References").font(.system(size: 12, weight: .bold))
+                if showTabs { PanelTabs(tab: $tab) } else { Text("References").font(.system(size: 12, weight: .bold)) }
                 Text("\(session.references.paths.count)").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
                 Spacer()
                 Picker("", selection: $filter) {
@@ -41,7 +43,7 @@ struct ReferencePanel: View {
                     Button("Clear all", role: .destructive) { session.references.clear(); store.save() }
                 } label: { Image(systemName: "ellipsis").font(.system(size: 11)) }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                IconButton(symbol: "xmark", help: "Hide references (⌘⇧R)") { withAnimation { visible = false } }
+                IconButton(symbol: "xmark", help: "Hide panel (⌘⇧R)") { withAnimation { visible = false } }
             }
             .padding(.horizontal, 12)
             .frame(height: 38)
