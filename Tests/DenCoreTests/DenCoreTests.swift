@@ -130,6 +130,17 @@ final class ReferenceTests: XCTestCase {
         XCTAssertEqual(refs, ["/repo/a.png", "/abs/b.pdf", "/repo/docs/README.md"])
     }
 
+    func testMediaKinds() {
+        XCTAssertEqual(ReferenceKind.of(path: "/a/demo.MP4"), .video)
+        XCTAssertEqual(ReferenceKind.of(path: "clip.mov"), .video)
+        XCTAssertEqual(ReferenceKind.of(path: "voice.m4a"), .audio)
+        XCTAssertEqual(ReferenceKind.of(path: "beep.wav"), .audio)
+        XCTAssertEqual(ReferenceKind.of(path: "loop.aiff"), .audio)
+        XCTAssertNil(ReferenceKind.of(path: "clip.webm"))
+        let text = "Rendered out/demo.mp4 and the narration at \"audio/take 2.mp3\"; not file.mp4x or a.mp"
+        XCTAssertEqual(PathExtractor.candidates(in: text), ["out/demo.mp4", "audio/take 2.mp3"])
+    }
+
     func testReferenceListIsStable() {
         var l = ReferenceList()
         l.add(["/a.png", "/b.md"])

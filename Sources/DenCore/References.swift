@@ -2,7 +2,7 @@ import Foundation
 
 /// The kinds of file the reference panel can show.
 public enum ReferenceKind: String, Codable, Sendable, CaseIterable {
-    case image, markdown, pdf, html, text
+    case image, markdown, pdf, html, text, video, audio
 
     public static func of(path: String) -> ReferenceKind? {
         switch (path as NSString).pathExtension.lowercased() {
@@ -11,6 +11,9 @@ public enum ReferenceKind: String, Codable, Sendable, CaseIterable {
         case "pdf": .pdf
         case "html", "htm": .html
         case "txt", "csv": .text
+        // Formats AVFoundation plays (no webm/ogg/avi).
+        case "mp4", "mov", "m4v": .video
+        case "mp3", "wav", "m4a", "aac", "aif", "aiff", "flac", "caf": .audio
         default: nil
         }
     }
@@ -22,13 +25,15 @@ public enum ReferenceKind: String, Codable, Sendable, CaseIterable {
         case .pdf: "doc.text"
         case .html: "globe"
         case .text: "doc.plaintext"
+        case .video: "film"
+        case .audio: "waveform"
         }
     }
 }
 
 /// Finds file paths in free text (terminal screen, transcripts, prompts) in order of appearance.
 public enum PathExtractor {
-    static let exts = "png|jpe?g|gif|webp|heic|bmp|tiff?|svg|md|markdown|mdx|pdf|html?|txt|csv"
+    static let exts = "png|jpe?g|gif|webp|heic|bmp|tiff?|svg|md|markdown|mdx|pdf|html?|txt|csv|mp4|mov|m4v|mp3|wav|m4a|aac|aiff?|flac|caf"
 
     // Quoted paths may contain spaces; bare paths may contain backslash-escaped spaces.
     static let patterns: [NSRegularExpression] = [
