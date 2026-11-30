@@ -15,6 +15,8 @@ struct ReferencePanel: View {
     @AppStorage("refsFilter") private var filter = "all"
     @AppStorage(Theme.backgroundKey) private var backgroundHex = Theme.defaultBackgroundHex  // re-render on change
     @State private var viewing: String?
+    private static let topID = "references-top"
+    @State private var scrollAnchor: String? = ReferencePanel.topID
 
     private var paths: [String] {
         session.references.paths.filter { p in
@@ -50,20 +52,22 @@ struct ReferencePanel: View {
             .frame(height: 38)
             .overlay(alignment: .bottom) { Rectangle().fill(Theme.hairline).frame(height: 1) }
 
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 12) {
-                        ForEach(paths, id: \.self) { p in
-                            ReferenceCard(path: p, session: session, onOpen: { viewing = p })
-                                .id(p)
-                        }
+            // Newest first, and no auto-scrolling. The scroll position is tracked by item: at the very top
+            // that's the 1-pt marker, so new cards appear right under it; scrolled anywhere else it's the
+            // card you're looking at, which SwiftUI keeps in place while new cards are inserted above.
+            ScrollView {
+                LazyVStack(spacing: 12) {
+                    Color.clear.frame(height: 1).padding(.bottom, -12).id(Self.topID)
+                    ForEach(paths.reversed(), id: \.self) { p in
+                        ReferenceCard(path: p, session: session, onOpen: { viewing = p })
+                            .id(p)
                     }
-                    .padding(12)
                 }
-                .onChange(of: session.references.paths.count) { old, new in
-                    if new > old, let last = paths.last { withAnimation { proxy.scrollTo(last, anchor: .bottom) } }
-                }
+                .scrollTargetLayout()
+                .padding(12)
             }
+            .scrollPosition(id: $scrollAnchor, anchor: .top)
+            .onChange(of: session.id) { scrollAnchor = Self.topID }
         }
         .background(Theme.windowBackground)
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
@@ -90,62 +94,115 @@ struct ReferencePanel: View {
 struct IdentifiedPath: Identifiable { let id: String }
 
 /// Loaded content of a reference, reloaded when the file's modification date changes.
+/// Pictures (images, PDF pages, HTML and video posters) are decoded off the main thread, downsampled to
+/// `maxPixels` on the long side, and can be dropped with `unload()` while the card is off screen; their
+/// size is kept so the card holds its height and the list doesn't jump.
 @Observable
 final class ReferenceContent {
     var image: NSImage?
+    /// Pixel size of the last picture, kept after `unload()` for placeholders.
+    var imageSize: CGSize?
     var text: String?
     /// Seconds, for video and audio.
     var duration: Double?
     var modified: Date?
     var missing = false
+    /// Bumped by load/unload so results of a superseded load are dropped.
+    @ObservationIgnored private var generation = 0
 
-    func load(_ path: String, kind: ReferenceKind, width: CGFloat) {
+    private static let decodeQueue = DispatchQueue(label: "den.reference-decode", qos: .userInitiated, attributes: .concurrent)
+
+    func load(_ path: String, kind: ReferenceKind, maxPixels: CGFloat) {
         let mod = (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate]) as? Date
         guard let mod else { missing = true; return }
         missing = false
         if mod == modified { return }
         modified = mod
+        generation += 1
+        let gen = generation
         switch kind {
         case .image:
-            if let img = NSImage(contentsOfFile: path), img.isValid, img.size.width > 0 { image = img } else { thumbnail(path) }
+            Self.decodeQueue.async {
+                if let cg = Self.downsample(path, maxPixels: maxPixels) {
+                    self.deliver(cg, gen: gen)
+                } else if let img = NSImage(contentsOfFile: path), img.isValid, img.size.width > 0 {
+                    // Formats ImageIO can't read (SVG): vector or small, fine as is.
+                    DispatchQueue.main.async { self.set(img, gen: gen) }
+                } else {
+                    self.thumbnail(path, maxPixels: maxPixels, gen: gen)
+                }
+            }
         case .markdown, .text:
             text = (try? String(contentsOfFile: path, encoding: .utf8)).map { String($0.prefix(kind == .text ? 6000 : 20000)) }
         case .pdf:
-            if let doc = PDFDocument(url: URL(fileURLWithPath: path)), let page = doc.page(at: 0) {
+            Self.decodeQueue.async {
+                guard let doc = PDFDocument(url: URL(fileURLWithPath: path)), let page = doc.page(at: 0) else { return }
                 let b = page.bounds(for: .mediaBox)
-                let scale = max(1, 900 / max(b.width, 1))
-                image = page.thumbnail(of: NSSize(width: b.width * scale, height: b.height * scale), for: .mediaBox)
+                let scale = maxPixels / max(b.width, b.height, 1)
+                let img = page.thumbnail(of: NSSize(width: b.width * scale, height: b.height * scale), for: .mediaBox)
+                DispatchQueue.main.async { self.set(img, gen: gen) }
             }
         case .html:
-            thumbnail(path)
+            thumbnail(path, maxPixels: maxPixels, gen: gen)
         case .video, .audio:
-            loadMedia(path, kind: kind)
+            loadMedia(path, kind: kind, maxPixels: maxPixels, gen: gen)
         }
     }
 
+    /// Drops the decoded picture (the card scrolled away); the next `load` decodes it again.
+    func unload() {
+        guard image != nil || modified != nil else { return }
+        generation += 1
+        image = nil
+        modified = nil
+    }
+
+    private func set(_ img: NSImage, gen: Int) {
+        guard gen == generation else { return }
+        image = img
+        imageSize = img.size
+    }
+
+    private func deliver(_ cg: CGImage, gen: Int) {
+        let img = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        DispatchQueue.main.async { self.set(img, gen: gen) }
+    }
+
+    /// Decodes straight to a thumbnail no larger than `maxPixels`, never the full bitmap.
+    static func downsample(_ path: String, maxPixels: CGFloat) -> CGImage? {
+        guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
+        else { return nil }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(1, Int(maxPixels)),
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+    }
+
     /// Duration, plus a poster frame for video, loaded asynchronously.
-    private func loadMedia(_ path: String, kind: ReferenceKind) {
+    private func loadMedia(_ path: String, kind: ReferenceKind, maxPixels: CGFloat, gen: Int) {
         let asset = AVURLAsset(url: URL(fileURLWithPath: path))
         Task.detached {
             let secs = (try? await asset.load(.duration))?.seconds ?? .nan
             await MainActor.run { self.duration = secs.isFinite && secs > 0 ? secs : nil }
             guard kind == .video else { return }
-            let gen = AVAssetImageGenerator(asset: asset)
-            gen.appliesPreferredTrackTransform = true
-            gen.maximumSize = CGSize(width: 900, height: 900)
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: maxPixels, height: maxPixels)
             let at = CMTime(seconds: secs.isFinite ? min(1, secs / 2) : 0, preferredTimescale: 600)
-            gen.generateCGImageAsynchronously(for: at) { cg, _, _ in
-                guard let cg else { return }
-                DispatchQueue.main.async { self.image = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height)) }
+            generator.generateCGImageAsynchronously(for: at) { cg, _, _ in
+                if let cg { self.deliver(cg, gen: gen) }
             }
         }
     }
 
-    private func thumbnail(_ path: String) {
-        let req = QLThumbnailGenerator.Request(fileAt: URL(fileURLWithPath: path), size: CGSize(width: 900, height: 1200),
+    private func thumbnail(_ path: String, maxPixels: CGFloat, gen: Int) {
+        let req = QLThumbnailGenerator.Request(fileAt: URL(fileURLWithPath: path), size: CGSize(width: maxPixels / 2, height: maxPixels / 2 * 1.33),
                                                scale: 2, representationTypes: .thumbnail)
         QLThumbnailGenerator.shared.generateBestRepresentation(for: req) { rep, _ in
-            DispatchQueue.main.async { if let rep { self.image = rep.nsImage } }
+            DispatchQueue.main.async { if let rep { self.set(rep.nsImage, gen: gen) } }
         }
     }
 }
@@ -156,8 +213,13 @@ struct ReferenceCard: View {
     let onOpen: () -> Void
     @State private var content = ReferenceContent()
     @State private var hover = false
+    @State private var onScreen = false
+    @State private var playing = false
     @AppStorage(Theme.backgroundKey) private var backgroundHex = Theme.defaultBackgroundHex  // re-render on change
-    private let ticker = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
+    /// One timer for every card; only cards on screen act on it.
+    private static let ticker = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
+    /// Card pictures are ~340 pt wide: 2× for Retina, with headroom for a wider panel.
+    static let cardPixels: CGFloat = 900
 
     var kind: ReferenceKind { ReferenceKind.of(path: path) ?? .text }
 
@@ -189,8 +251,15 @@ struct ReferenceCard: View {
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(hover ? session.color.opacity(0.6) : Theme.hairline))
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .onHover { hover = $0 }
-        .onAppear { content.load(path, kind: kind, width: 400) }
-        .onReceive(ticker) { _ in content.load(path, kind: kind, width: 400) }
+        .onAppear {
+            onScreen = true
+            content.load(path, kind: kind, maxPixels: Self.cardPixels)
+        }
+        .onDisappear {
+            onScreen = false
+            content.unload()
+        }
+        .onReceive(Self.ticker) { _ in if onScreen { content.load(path, kind: kind, maxPixels: Self.cardPixels) } }
         .contextMenu {
             Button("Open") { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
             Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
@@ -223,6 +292,8 @@ struct ReferenceCard: View {
                         .aspectRatio(contentMode: .fit)
                         .frame(maxHeight: 560)
                         .background(kind == .image ? AnyView(Checkerboard()) : AnyView(Color.white))
+                } else if let sz = content.imageSize {
+                    placeholder(sz, maxHeight: 560)
                 } else {
                     ProgressView().controlSize(.small).padding(20)
                 }
@@ -248,6 +319,8 @@ struct ReferenceCard: View {
                 ZStack {
                     if let img = content.image {
                         Image(nsImage: img).resizable().aspectRatio(contentMode: .fit).frame(maxHeight: 420)
+                    } else if let sz = content.imageSize {
+                        placeholder(sz, maxHeight: 420)
                     } else {
                         Color.black.frame(height: 160)
                     }
@@ -258,10 +331,27 @@ struct ReferenceCard: View {
                 .background(Color.black)
                 .overlay(alignment: .bottomTrailing) { durationBadge }
             case .audio:
-                // Plays right in the card.
-                MediaPlayerView(url: URL(fileURLWithPath: path), style: .inline, autoplay: false)
-                    .frame(height: 44)
-                    .padding(.horizontal, 10).padding(.bottom, 10)
+                // Plays right in the card; the player is only created once you press play.
+                Group {
+                    if playing {
+                        MediaPlayerView(url: URL(fileURLWithPath: path), style: .inline, autoplay: true)
+                    } else {
+                        HStack(spacing: 10) {
+                            Button { playing = true } label: {
+                                Image(systemName: "play.circle.fill").font(.system(size: 26)).foregroundStyle(session.color)
+                            }
+                            .buttonStyle(.plain).help("Play")
+                            Image(systemName: "waveform").font(.system(size: 14)).foregroundStyle(.secondary)
+                            Spacer()
+                            if let d = content.duration {
+                                Text(formatDuration(d)).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.horizontal, 6)
+                    }
+                }
+                .frame(height: 44)
+                .padding(.horizontal, 10).padding(.bottom, 10)
             }
         }
     }
@@ -269,6 +359,13 @@ struct ReferenceCard: View {
     private var fade: some View {
         LinearGradient(colors: [.clear, Theme.windowBackground.opacity(0.9)], startPoint: .top, endPoint: .bottom)
             .frame(height: 36).allowsHitTesting(false)
+    }
+
+    /// Same footprint as the unloaded picture, so the card keeps its height.
+    private func placeholder(_ size: CGSize, maxHeight: CGFloat) -> some View {
+        Color.white.opacity(0.02)
+            .aspectRatio(size.width / max(size.height, 1), contentMode: .fit)
+            .frame(maxHeight: maxHeight)
     }
 
     @ViewBuilder private var durationBadge: some View {
@@ -329,12 +426,25 @@ struct Checkerboard: View {
     }
 }
 
-/// Full-size viewer opened by clicking a card.
+/// Full-size viewer opened by clicking a card. Anything slow to open (pictures, PDFs, long text) is loaded
+/// off the main thread behind a `ViewerLoader`, then fades in.
 struct ReferenceViewer: View {
     let path: String
     @Environment(\.dismiss) private var dismiss
     @State private var content = ReferenceContent()
+    @State private var text: String?
+    @State private var pdf: PDFDocument?
+    @State private var failed = false
     var kind: ReferenceKind { ReferenceKind.of(path: path) ?? .text }
+
+    private var isReady: Bool {
+        switch kind {
+        case .pdf: pdf != nil
+        case .markdown, .text: text != nil
+        case .video, .audio: true
+        case .image, .html: content.image != nil
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -347,59 +457,147 @@ struct ReferenceViewer: View {
             }
             .padding(12)
             Divider()
-            Group {
-                switch kind {
-                case .pdf:
-                    PDFKitView(url: URL(fileURLWithPath: path))
-                case .markdown:
-                    ScrollView {
-                        Markdown(content.text ?? "")
-                            .markdownTheme(.den)
-                            .markdownImageProvider(.local(base: (path as NSString).deletingLastPathComponent))
-                            .textSelection(.enabled)
-                            .padding(24)
-                            .frame(maxWidth: 860, alignment: .leading)
+            ZStack {
+                if isReady {
+                    loaded.transition(.opacity.combined(with: .scale(scale: 0.985)))
+                } else if failed || content.missing {
+                    VStack(spacing: 10) {
+                        Image(systemName: "eye.slash").font(.system(size: 28)).foregroundStyle(.tertiary)
+                        Text(content.missing ? "File not found" : "No preview for this file").foregroundStyle(.secondary)
+                        Button("Open in Default App") { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
                     }
-                case .text:
-                    ScrollView { Text(content.text ?? "").font(.system(size: 12, design: .monospaced)).textSelection(.enabled).padding(20) }
-                case .video:
-                    MediaPlayerView(url: URL(fileURLWithPath: path), style: .floating, autoplay: true)
-                case .audio:
-                    VStack(spacing: 16) {
-                        Image(systemName: "waveform").font(.system(size: 56)).foregroundStyle(.secondary)
-                        if let d = content.duration { Text(formatDuration(d)).font(.system(size: 13, design: .monospaced)).foregroundStyle(.secondary) }
-                        MediaPlayerView(url: URL(fileURLWithPath: path), style: .inline, autoplay: true)
-                            .frame(maxWidth: 520).frame(height: 44)
-                    }
-                default:
-                    if let img = content.image {
-                        ScrollView([.horizontal, .vertical]) {
-                            Image(nsImage: img).resizable().interpolation(img.size.width < 300 ? .none : .high)
-                                .aspectRatio(contentMode: .fit)
-                                .frame(maxWidth: 1400, maxHeight: 1000)
-                        }
-                    }
+                    .transition(.opacity)
+                } else {
+                    ViewerLoader(symbol: kind.symbol, name: (path as NSString).lastPathComponent)
+                        .transition(.opacity)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(.easeOut(duration: 0.25), value: isReady)
+            .animation(.easeOut(duration: 0.25), value: failed)
         }
         .frame(minWidth: 720, idealWidth: 960, minHeight: 520, idealHeight: 760)
+        .onAppear(perform: startLoading)
+    }
+
+    @ViewBuilder private var loaded: some View {
+        switch kind {
+        case .pdf:
+            if let pdf { PDFKitView(document: pdf) }
+        case .markdown:
+            ScrollView {
+                Markdown(text ?? "")
+                    .markdownTheme(.den)
+                    .markdownImageProvider(.local(base: (path as NSString).deletingLastPathComponent))
+                    .textSelection(.enabled)
+                    .padding(24)
+                    .frame(maxWidth: 860, alignment: .leading)
+            }
+        case .text:
+            ScrollView { Text(text ?? "").font(.system(size: 12, design: .monospaced)).textSelection(.enabled).padding(20) }
+        case .video:
+            MediaPlayerView(url: URL(fileURLWithPath: path), style: .floating, autoplay: true)
+        case .audio:
+            VStack(spacing: 16) {
+                Image(systemName: "waveform").font(.system(size: 56)).foregroundStyle(.secondary)
+                if let d = content.duration { Text(formatDuration(d)).font(.system(size: 13, design: .monospaced)).foregroundStyle(.secondary) }
+                MediaPlayerView(url: URL(fileURLWithPath: path), style: .inline, autoplay: true)
+                    .frame(maxWidth: 520).frame(height: 44)
+            }
+        case .image, .html:
+            if let img = content.image {
+                ScrollView([.horizontal, .vertical]) {
+                    Image(nsImage: img).resizable().interpolation(img.size.width < 300 ? .none : .high)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(maxWidth: 1400, maxHeight: 1000)
+                }
+            }
+        }
+    }
+
+    private func startLoading() {
+        let path = path
+        switch kind {
+        case .pdf:
+            DispatchQueue.global(qos: .userInitiated).async {
+                let doc = PDFDocument(url: URL(fileURLWithPath: path))
+                DispatchQueue.main.async { if let doc { pdf = doc } else { failed = true } }
+            }
+        case .markdown, .text:
+            DispatchQueue.global(qos: .userInitiated).async {
+                let s = (try? String(contentsOfFile: path, encoding: .utf8))
+                    ?? (try? String(contentsOfFile: path, encoding: .isoLatin1))
+                DispatchQueue.main.async { if let s { text = s } else { failed = true } }
+            }
+        default:
+            content.load(path, kind: kind, maxPixels: 2800)
+            // Picture decoders report no error when they give up; stop the loader eventually.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15) { if !isReady { failed = true } }
+        }
+    }
+}
+
+/// Loading indicator for the viewer: a comet-tailed ring orbiting the file's symbol, which breathes gently.
+/// Fades in after a short delay so files that open instantly never flash it.
+struct ViewerLoader: View {
+    let symbol: String
+    let name: String
+    @State private var shown = false
+    @State private var start = Date()
+
+    var body: some View {
+        TimelineView(.animation) { tl in
+            let t = tl.date.timeIntervalSince(start)
+            let breathe = 0.5 + 0.5 * sin(t * 2.4)
+            VStack(spacing: 18) {
+                ZStack {
+                    Circle().stroke(Color.white.opacity(0.07), lineWidth: 3)
+                    Circle()
+                        .trim(from: 0, to: 0.72)
+                        .stroke(AngularGradient(colors: [Color.accentColor.opacity(0), Color.accentColor],
+                                                center: .center, startAngle: .degrees(0), endAngle: .degrees(260)),
+                                style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .rotationEffect(.degrees(t * 300))
+                    Image(systemName: symbol)
+                        .font(.system(size: 22, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .scaleEffect(0.94 + 0.08 * breathe)
+                        .opacity(0.6 + 0.4 * breathe)
+                }
+                .frame(width: 64, height: 64)
+                VStack(spacing: 4) {
+                    Text(name).font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                    HStack(spacing: 0) {
+                        Text("Loading")
+                        ForEach(0..<3) { i in
+                            Text(".").opacity(Int(t * 3) % 4 > i ? 1 : 0.15)
+                        }
+                    }
+                    .font(.system(size: 11)).foregroundStyle(.tertiary)
+                }
+                .frame(maxWidth: 360)
+            }
+        }
+        .opacity(shown ? 1 : 0)
+        .scaleEffect(shown ? 1 : 0.92)
         .onAppear {
-            content.load(path, kind: kind, width: 1400)
-            if kind == .text || kind == .markdown { content.text = try? String(contentsOfFile: path, encoding: .utf8) }
+            start = Date()
+            withAnimation(.easeOut(duration: 0.3).delay(0.12)) { shown = true }
         }
     }
 }
 
 struct PDFKitView: NSViewRepresentable {
-    let url: URL
+    let document: PDFDocument
     func makeNSView(context: Context) -> PDFView {
         let v = PDFView()
         v.autoScales = true
-        v.document = PDFDocument(url: url)
+        v.document = document
         return v
     }
-    func updateNSView(_ v: PDFView, context: Context) {}
+    func updateNSView(_ v: PDFView, context: Context) {
+        if v.document !== document { v.document = document }
+    }
 }
 
 // MARK: Markdown styling
