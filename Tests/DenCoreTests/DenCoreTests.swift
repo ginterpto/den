@@ -130,6 +130,17 @@ final class ReferenceTests: XCTestCase {
         XCTAssertEqual(refs, ["/repo/a.png", "/abs/b.pdf", "/repo/docs/README.md"])
     }
 
+    func testMediaKinds() {
+        XCTAssertEqual(ReferenceKind.of(path: "/a/demo.MP4"), .video)
+        XCTAssertEqual(ReferenceKind.of(path: "clip.mov"), .video)
+        XCTAssertEqual(ReferenceKind.of(path: "voice.m4a"), .audio)
+        XCTAssertEqual(ReferenceKind.of(path: "beep.wav"), .audio)
+        XCTAssertEqual(ReferenceKind.of(path: "loop.aiff"), .audio)
+        XCTAssertNil(ReferenceKind.of(path: "clip.webm"))
+        let text = "Rendered out/demo.mp4 and the narration at \"audio/take 2.mp3\"; not file.mp4x or a.mp"
+        XCTAssertEqual(PathExtractor.candidates(in: text), ["out/demo.mp4", "audio/take 2.mp3"])
+    }
+
     func testReferenceListIsStable() {
         var l = ReferenceList()
         l.add(["/a.png", "/b.md"])
@@ -184,5 +195,55 @@ final class PetTests: XCTestCase {
         m = PetBrain.mood(for: [.init(id: a, name: "den", status: .done, statusSince: now)], now: now, lastUserActivity: now)
         XCTAssertEqual(m.animation, .done)
         XCTAssertEqual(m.focus, a)
+    }
+}
+
+final class GitGraphTests: XCTestCase {
+    func c(_ h: String, _ parents: String...) -> GitCommit {
+        GitCommit(hash: h, parents: parents, author: "a", date: Date(timeIntervalSince1970: 0), refs: [], subject: h)
+    }
+
+    func testParse() {
+        let out = "abc\u{1F}p1 p2\u{1F}Ann\u{1F}1700000000\u{1F}HEAD -> main, origin/main\u{1F}Merge it\u{1E}\n"
+            + "p1\u{1F}\u{1F}Bob\u{1F}1600000000\u{1F}\u{1F}first\u{1E}\n"
+        let cs = GitCommit.parse(out)
+        XCTAssertEqual(cs.count, 2)
+        XCTAssertEqual(cs[0].parents, ["p1", "p2"])
+        XCTAssertEqual(cs[0].refs, ["HEAD -> main", "origin/main"])
+        XCTAssertEqual(cs[0].subject, "Merge it")
+        XCTAssertEqual(cs[1].parents, [])
+        XCTAssertEqual(cs[1].date, Date(timeIntervalSince1970: 1_600_000_000))
+    }
+
+    func testLinearStaysInOneLane() {
+        let rows = GitGraph.layout([c("c", "b"), c("b", "a"), c("a")])
+        XCTAssertEqual(rows.map(\.column), [0, 0, 0])
+        XCTAssertEqual(rows.map(\.width), [1, 1, 1])
+        XCTAssertEqual(rows[0].top, [])
+        XCTAssertEqual(rows[1].top, [.init(from: 0, to: 0)])
+        XCTAssertEqual(rows[2].bottom, [])
+    }
+
+    func testBranchAndMerge() {
+        // m merges feature f into main; both branch from a.
+        //  m        col 0, opens lane 1 for f
+        //  | f      col 1
+        //  b |      col 0
+        //  a        col 0: both lanes meet here, main stays on the left
+        let rows = GitGraph.layout([c("m", "b", "f"), c("f", "a"), c("b", "a"), c("a")])
+        XCTAssertEqual(rows.map(\.column), [0, 1, 0, 0])
+        XCTAssertTrue(rows[0].isMerge)
+        XCTAssertEqual(rows[0].bottom, [.init(from: 0, to: 0), .init(from: 0, to: 1)])
+        XCTAssertEqual(rows[2].bottom, [.init(from: 0, to: 0), .init(from: 1, to: 1)])
+        XCTAssertEqual(rows[3].top, [.init(from: 0, to: 0), .init(from: 1, to: 0)])
+        XCTAssertEqual(rows[3].width, 2)
+    }
+
+    func testTwoTipsConverge() {
+        // Two branch tips sharing parent p: the second tip opens lane 1, both lanes end at p in lane 0.
+        let rows = GitGraph.layout([c("x", "p"), c("y", "p"), c("p")])
+        XCTAssertEqual(rows.map(\.column), [0, 1, 0])
+        XCTAssertEqual(rows[2].top, [.init(from: 0, to: 0), .init(from: 1, to: 0)])
+        XCTAssertEqual(rows[2].bottom, [])
     }
 }

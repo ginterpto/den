@@ -26,9 +26,9 @@ struct MainView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .layoutPriority(1)
-            if let s = store.selected, refsVisible, !s.references.paths.isEmpty {
+            if let s = store.selected, refsVisible, SidePanel.hasContent(s) {
                 ResizeHandle(axis: .vertical, value: $refsWidth, range: 240...900, direction: -1)
-                ReferencePanel(session: s, visible: $refsVisible)
+                SidePanel(session: s, visible: $refsVisible)
                     .frame(width: refsWidth)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
@@ -120,7 +120,7 @@ struct SessionDetailView: View {
             IconButton(symbol: "terminal", help: "Plain terminal in this folder (⌘J)", active: session.showShell) {
                 session.showShell.toggle()
             }
-            IconButton(symbol: "sidebar.right", help: "References (⌘⇧R)", active: refsVisible && !session.references.paths.isEmpty) {
+            IconButton(symbol: "sidebar.right", help: "References & Git (⌘⇧R)", active: refsVisible && SidePanel.hasContent(session)) {
                 withAnimation(.easeInOut(duration: 0.2)) { refsVisible.toggle() }
             }
             .overlay(alignment: .topTrailing) {

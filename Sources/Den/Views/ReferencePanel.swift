@@ -3,12 +3,15 @@ import AppKit
 import PDFKit
 import QuickLookThumbnailing
 import MarkdownUI
+import AVKit
 import DenCore
 
 struct ReferencePanel: View {
     @Environment(SessionStore.self) private var store
     let session: Session
     @Binding var visible: Bool
+    @Binding var tab: String
+    var showTabs = false
     @AppStorage("refsFilter") private var filter = "all"
     @AppStorage(Theme.backgroundKey) private var backgroundHex = Theme.defaultBackgroundHex  // re-render on change
     @State private var viewing: String?
@@ -27,7 +30,7 @@ struct ReferencePanel: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Text("References").font(.system(size: 12, weight: .bold))
+                if showTabs { PanelTabs(tab: $tab) } else { Text("References").font(.system(size: 12, weight: .bold)) }
                 Text("\(session.references.paths.count)").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
                 Spacer()
                 Picker("", selection: $filter) {
@@ -41,7 +44,7 @@ struct ReferencePanel: View {
                     Button("Clear all", role: .destructive) { session.references.clear(); store.save() }
                 } label: { Image(systemName: "ellipsis").font(.system(size: 11)) }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                IconButton(symbol: "xmark", help: "Hide references (⌘⇧R)") { withAnimation { visible = false } }
+                IconButton(symbol: "xmark", help: "Hide panel (⌘⇧R)") { withAnimation { visible = false } }
             }
             .padding(.horizontal, 12)
             .frame(height: 38)
@@ -91,6 +94,8 @@ struct IdentifiedPath: Identifiable { let id: String }
 final class ReferenceContent {
     var image: NSImage?
     var text: String?
+    /// Seconds, for video and audio.
+    var duration: Double?
     var modified: Date?
     var missing = false
 
@@ -113,6 +118,26 @@ final class ReferenceContent {
             }
         case .html:
             thumbnail(path)
+        case .video, .audio:
+            loadMedia(path, kind: kind)
+        }
+    }
+
+    /// Duration, plus a poster frame for video, loaded asynchronously.
+    private func loadMedia(_ path: String, kind: ReferenceKind) {
+        let asset = AVURLAsset(url: URL(fileURLWithPath: path))
+        Task.detached {
+            let secs = (try? await asset.load(.duration))?.seconds ?? .nan
+            await MainActor.run { self.duration = secs.isFinite && secs > 0 ? secs : nil }
+            guard kind == .video else { return }
+            let gen = AVAssetImageGenerator(asset: asset)
+            gen.appliesPreferredTrackTransform = true
+            gen.maximumSize = CGSize(width: 900, height: 900)
+            let at = CMTime(seconds: secs.isFinite ? min(1, secs / 2) : 0, preferredTimescale: 600)
+            gen.generateCGImageAsynchronously(for: at) { cg, _, _ in
+                guard let cg else { return }
+                DispatchQueue.main.async { self.image = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height)) }
+            }
         }
     }
 
@@ -157,8 +182,8 @@ struct ReferenceCard: View {
             preview
                 .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
-                .onTapGesture(count: 2) { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
-                .onTapGesture(perform: onOpen)
+                .onTapGesture(count: 2) { if kind != .audio { NSWorkspace.shared.open(URL(fileURLWithPath: path)) } }
+                .onTapGesture { if kind != .audio { onOpen() } }
         }
         .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.04)))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(hover ? session.color.opacity(0.6) : Theme.hairline))
@@ -219,6 +244,24 @@ struct ReferenceCard: View {
                         .clipped()
                         .overlay(alignment: .bottom) { fade }
                 }
+            case .video:
+                ZStack {
+                    if let img = content.image {
+                        Image(nsImage: img).resizable().aspectRatio(contentMode: .fit).frame(maxHeight: 420)
+                    } else {
+                        Color.black.frame(height: 160)
+                    }
+                    Image(systemName: "play.circle.fill").font(.system(size: 40))
+                        .foregroundStyle(.white.opacity(0.9)).shadow(radius: 6)
+                }
+                .frame(maxWidth: .infinity)
+                .background(Color.black)
+                .overlay(alignment: .bottomTrailing) { durationBadge }
+            case .audio:
+                // Plays right in the card.
+                MediaPlayerView(url: URL(fileURLWithPath: path), style: .inline, autoplay: false)
+                    .frame(height: 44)
+                    .padding(.horizontal, 10).padding(.bottom, 10)
             }
         }
     }
@@ -226,6 +269,50 @@ struct ReferenceCard: View {
     private var fade: some View {
         LinearGradient(colors: [.clear, Theme.windowBackground.opacity(0.9)], startPoint: .top, endPoint: .bottom)
             .frame(height: 36).allowsHitTesting(false)
+    }
+
+    @ViewBuilder private var durationBadge: some View {
+        if let d = content.duration {
+            Text(formatDuration(d)).font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .padding(.horizontal, 5).padding(.vertical, 2)
+                .background(Capsule().fill(.black.opacity(0.7))).foregroundStyle(.white)
+                .padding(6)
+        }
+    }
+}
+
+/// "0:42", "12:05", "1:02:03".
+func formatDuration(_ s: Double) -> String {
+    let t = Int(s.rounded())
+    let h = t / 3600, m = (t % 3600) / 60, sec = t % 60
+    return h > 0 ? String(format: "%d:%02d:%02d", h, m, sec) : String(format: "%d:%02d", m, sec)
+}
+
+/// AVKit player for a local video or audio file; pauses when it goes away.
+struct MediaPlayerView: NSViewRepresentable {
+    let url: URL
+    var style: AVPlayerViewControlsStyle = .floating
+    var autoplay = false
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let v = AVPlayerView()
+        v.controlsStyle = style
+        v.showsFullScreenToggleButton = style != .inline
+        v.player = AVPlayer(url: url)
+        if autoplay { v.player?.play() }
+        return v
+    }
+
+    func updateNSView(_ v: AVPlayerView, context: Context) {
+        if (v.player?.currentItem?.asset as? AVURLAsset)?.url != url {
+            v.player?.pause()
+            v.player = AVPlayer(url: url)
+        }
+    }
+
+    static func dismantleNSView(_ v: AVPlayerView, coordinator: ()) {
+        v.player?.pause()
+        v.player = nil
     }
 }
 
@@ -275,6 +362,15 @@ struct ReferenceViewer: View {
                     }
                 case .text:
                     ScrollView { Text(content.text ?? "").font(.system(size: 12, design: .monospaced)).textSelection(.enabled).padding(20) }
+                case .video:
+                    MediaPlayerView(url: URL(fileURLWithPath: path), style: .floating, autoplay: true)
+                case .audio:
+                    VStack(spacing: 16) {
+                        Image(systemName: "waveform").font(.system(size: 56)).foregroundStyle(.secondary)
+                        if let d = content.duration { Text(formatDuration(d)).font(.system(size: 13, design: .monospaced)).foregroundStyle(.secondary) }
+                        MediaPlayerView(url: URL(fileURLWithPath: path), style: .inline, autoplay: true)
+                            .frame(maxWidth: 520).frame(height: 44)
+                    }
                 default:
                     if let img = content.image {
                         ScrollView([.horizontal, .vertical]) {
