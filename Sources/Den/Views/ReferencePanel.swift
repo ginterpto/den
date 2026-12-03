@@ -67,9 +67,13 @@ struct ReferencePanel: View {
                 .padding(12)
             }
             .scrollPosition(id: $scrollAnchor, anchor: .top)
-            .onChange(of: session.id) { scrollAnchor = Self.topID }
+            .onChange(of: session.id) { scrollAnchor = Self.topID; AudioPlayback.shared.stop() }
         }
         .background(Theme.windowBackground)
+        .onChange(of: paths) {
+            if let p = AudioPlayback.shared.path, !paths.contains(p) { AudioPlayback.shared.stop() }
+        }
+        .onDisappear { AudioPlayback.shared.stop() }
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
             for pr in providers {
                 _ = pr.loadObject(ofClass: URL.self) { url, _ in
@@ -144,6 +148,8 @@ final class ReferenceContent {
             }
         case .html:
             thumbnail(path, maxPixels: maxPixels, gen: gen)
+        case .audio where duration != nil:
+            break   // already know the length; nothing to show but that
         case .video, .audio:
             loadMedia(path, kind: kind, maxPixels: maxPixels, gen: gen)
         }
@@ -214,7 +220,6 @@ struct ReferenceCard: View {
     @State private var content = ReferenceContent()
     @State private var hover = false
     @State private var onScreen = false
-    @State private var playing = false
     @AppStorage(Theme.backgroundKey) private var backgroundHex = Theme.defaultBackgroundHex  // re-render on change
     /// One timer for every card; only cards on screen act on it.
     private static let ticker = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
@@ -331,27 +336,10 @@ struct ReferenceCard: View {
                 .background(Color.black)
                 .overlay(alignment: .bottomTrailing) { durationBadge }
             case .audio:
-                // Plays right in the card; the player is only created once you press play.
-                Group {
-                    if playing {
-                        MediaPlayerView(url: URL(fileURLWithPath: path), style: .inline, autoplay: true)
-                    } else {
-                        HStack(spacing: 10) {
-                            Button { playing = true } label: {
-                                Image(systemName: "play.circle.fill").font(.system(size: 26)).foregroundStyle(session.color)
-                            }
-                            .buttonStyle(.plain).help("Play")
-                            Image(systemName: "waveform").font(.system(size: 14)).foregroundStyle(.secondary)
-                            Spacer()
-                            if let d = content.duration {
-                                Text(formatDuration(d)).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-                            }
-                        }
-                        .padding(.horizontal, 6)
-                    }
-                }
-                .frame(height: 44)
-                .padding(.horizontal, 10).padding(.bottom, 10)
+                // One shared player: nothing is created or started by scrolling, only by pressing play.
+                AudioControl(path: path, tint: session.color, knownDuration: content.duration)
+                    .frame(height: 44)
+                    .padding(.horizontal, 10).padding(.bottom, 10)
             }
         }
     }
@@ -375,6 +363,119 @@ struct ReferenceCard: View {
                 .background(Capsule().fill(.black.opacity(0.7))).foregroundStyle(.white)
                 .padding(6)
         }
+    }
+}
+
+/// The one audio player in Den: playing a file stops whatever was playing. Owned outside the views, so
+/// cards scrolling in and out never create, restart or stop playback.
+@MainActor @Observable
+final class AudioPlayback {
+    static let shared = AudioPlayback()
+
+    private(set) var path: String?
+    private(set) var isPlaying = false
+    private(set) var current: Double = 0
+    private(set) var duration: Double?
+
+    @ObservationIgnored private var player: AVPlayer?
+    @ObservationIgnored private var timeObserver: Any?
+    @ObservationIgnored private var endObserver: NSObjectProtocol?
+
+    func toggle(_ path: String) {
+        guard self.path == path, let player else { play(path); return }
+        if isPlaying { player.pause(); isPlaying = false } else { player.play(); isPlaying = true }
+    }
+
+    func play(_ path: String) {
+        stop()
+        let item = AVPlayerItem(url: URL(fileURLWithPath: path))
+        let player = AVPlayer(playerItem: item)
+        self.player = player
+        self.path = path
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.2, preferredTimescale: 600), queue: .main) { [weak self] t in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.current = t.seconds.isFinite ? t.seconds : 0
+                let d = item.duration.seconds
+                if d.isFinite, d > 0 { self.duration = d }
+            }
+        }
+        endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.isPlaying = false
+                self.current = 0
+                self.player?.seek(to: .zero)
+            }
+        }
+        player.play()
+        isPlaying = true
+    }
+
+    /// Seeks the playing file to a fraction of its length.
+    func seek(_ path: String, to fraction: Double) {
+        guard self.path == path, let player, let d = duration else { return }
+        current = d * min(max(fraction, 0), 1)
+        player.seek(to: CMTime(seconds: current, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    func stop() {
+        player?.pause()
+        if let timeObserver { player?.removeTimeObserver(timeObserver) }
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        timeObserver = nil; endObserver = nil; player = nil
+        path = nil; isPlaying = false; current = 0; duration = nil
+    }
+}
+
+/// Play/pause, a seekable progress track and the time, for one audio file. Cheap to create: it only reads
+/// `AudioPlayback` and holds no player of its own.
+struct AudioControl: View {
+    let path: String
+    var tint: Color
+    var knownDuration: Double?
+    var large = false
+    @State private var scrub: Double?
+
+    var body: some View {
+        let playback = AudioPlayback.shared
+        let active = playback.path == path
+        let duration = (active ? playback.duration : nil) ?? knownDuration
+        let progress = scrub ?? (active && (duration ?? 0) > 0 ? playback.current / duration! : 0)
+        HStack(spacing: 10) {
+            Button { playback.toggle(path) } label: {
+                Image(systemName: active && playback.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                    .font(.system(size: large ? 34 : 26))
+                    .foregroundStyle(tint)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .buttonStyle(.plain).help(active && playback.isPlaying ? "Pause" : "Play")
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.1))
+                    Capsule().fill(tint.opacity(active ? 0.9 : 0.4))
+                        .frame(width: max(0, geo.size.width * progress))
+                }
+                .frame(height: 4)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0)
+                    .onChanged { v in if active { scrub = min(max(v.location.x / geo.size.width, 0), 1) } }
+                    .onEnded { v in
+                        if active { playback.seek(path, to: v.location.x / geo.size.width) }
+                        scrub = nil
+                    })
+            }
+            Text(timeLabel(active: active, duration: duration, progress: progress))
+                .font(.system(size: large ? 12 : 11, design: .monospaced)).foregroundStyle(.secondary)
+                .fixedSize()
+        }
+        .padding(.horizontal, 6)
+    }
+
+    private func timeLabel(active: Bool, duration: Double?, progress: Double) -> String {
+        guard let duration else { return active ? formatDuration(AudioPlayback.shared.current) : "–:––" }
+        return active ? "\(formatDuration(duration * progress)) / \(formatDuration(duration))" : formatDuration(duration)
     }
 }
 
@@ -501,9 +602,10 @@ struct ReferenceViewer: View {
             VStack(spacing: 16) {
                 Image(systemName: "waveform").font(.system(size: 56)).foregroundStyle(.secondary)
                 if let d = content.duration { Text(formatDuration(d)).font(.system(size: 13, design: .monospaced)).foregroundStyle(.secondary) }
-                MediaPlayerView(url: URL(fileURLWithPath: path), style: .inline, autoplay: true)
-                    .frame(maxWidth: 520).frame(height: 44)
+                AudioControl(path: path, tint: .accentColor, knownDuration: content.duration, large: true)
+                    .frame(maxWidth: 520).frame(height: 52)
             }
+            .onAppear { if AudioPlayback.shared.path != path { AudioPlayback.shared.play(path) } }
         case .image, .html:
             if let img = content.image {
                 ScrollView([.horizontal, .vertical]) {
