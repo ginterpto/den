@@ -106,6 +106,9 @@ final class ReferenceContent {
     var image: NSImage?
     /// Pixel size of the last picture, kept after `unload()` for placeholders.
     var imageSize: CGSize?
+    /// For image files: the full size in pixels, and in points at 100% (honouring the file's DPI).
+    var pixelSize: CGSize?
+    var pointSize: CGSize?
     var text: String?
     /// Seconds, for video and audio.
     var duration: Double?
@@ -113,6 +116,7 @@ final class ReferenceContent {
     var missing = false
     /// Bumped by load/unload so results of a superseded load are dropped.
     @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var upgrading = false
 
     private static let decodeQueue = DispatchQueue(label: "den.reference-decode", qos: .userInitiated, attributes: .concurrent)
 
@@ -127,6 +131,13 @@ final class ReferenceContent {
         switch kind {
         case .image:
             Self.decodeQueue.async {
+                if let info = Self.imageInfo(path) {
+                    DispatchQueue.main.async {
+                        guard gen == self.generation else { return }
+                        self.pixelSize = info.pixels
+                        self.pointSize = info.points
+                    }
+                }
                 if let cg = Self.downsample(path, maxPixels: maxPixels) {
                     self.deliver(cg, gen: gen)
                 } else if let img = NSImage(contentsOfFile: path), img.isValid, img.size.width > 0 {
@@ -172,6 +183,38 @@ final class ReferenceContent {
     private func deliver(_ cg: CGImage, gen: Int) {
         let img = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
         DispatchQueue.main.async { self.set(img, gen: gen) }
+    }
+
+    /// Swaps the picture for a sharper decode (up to `limit` px) when the current one is smaller than
+    /// the file, e.g. once the viewer is zoomed in. Done at most once per load.
+    func loadFullResolution(_ path: String, limit: CGFloat = 8192) {
+        guard !upgrading, let px = pixelSize, let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+        let target = min(max(px.width, px.height), limit)
+        guard CGFloat(max(cg.width, cg.height)) < target - 1 else { return }
+        upgrading = true
+        let gen = generation
+        Self.decodeQueue.async {
+            if let cg = Self.downsample(path, maxPixels: target) { self.deliver(cg, gen: gen) }
+        }
+    }
+
+    /// Pixel size (orientation applied) and the size in points at the file's DPI (72 if unknown).
+    static func imageInfo(_ path: String) -> (pixels: CGSize, points: CGSize)? {
+        guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+              let w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
+              let h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue, w > 0, h > 0
+        else { return nil }
+        let rotated = ((props[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1) >= 5
+        let dpiX = (props[kCGImagePropertyDPIWidth] as? NSNumber)?.doubleValue ?? 72
+        let dpiY = (props[kCGImagePropertyDPIHeight] as? NSNumber)?.doubleValue ?? dpiX
+        var pixels = CGSize(width: w, height: h)
+        var points = CGSize(width: w * 72 / max(dpiX, 1), height: h * 72 / max(dpiY, 1))
+        if rotated {
+            pixels = CGSize(width: h, height: w)
+            points = CGSize(width: points.height, height: points.width)
+        }
+        return (pixels, points)
     }
 
     /// Decodes straight to a thumbnail no larger than `maxPixels`, never the full bitmap.
@@ -536,6 +579,7 @@ struct ReferenceViewer: View {
     @State private var text: String?
     @State private var pdf: PDFDocument?
     @State private var failed = false
+    @State private var zoom = ImageZoom()
     var kind: ReferenceKind { ReferenceKind.of(path: path) ?? .text }
 
     private var isReady: Bool {
@@ -553,6 +597,7 @@ struct ReferenceViewer: View {
                 Image(systemName: kind.symbol)
                 Text(path.abbreviatingHome).font(.system(size: 12, weight: .medium, design: .monospaced)).lineLimit(1).truncationMode(.head)
                 Spacer()
+                if (kind == .image || kind == .html), content.image != nil { zoomControls }
                 Button("Open") { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }
@@ -579,6 +624,23 @@ struct ReferenceViewer: View {
         }
         .frame(minWidth: 720, idealWidth: 960, minHeight: 520, idealHeight: 760)
         .onAppear(perform: startLoading)
+    }
+
+    private var zoomControls: some View {
+        HStack(spacing: 0) {
+            IconButton(symbol: "minus.magnifyingglass", help: "Zoom out (⌘−)") { zoom.zoomOut() }
+            Button { zoom.toggle() } label: {
+                Text("\(Int((zoom.magnification * 100).rounded()))%")
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .frame(minWidth: 46)
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help(zoom.isFitting ? "Fitting the window. Click for actual size" : "Click to fit the window (⌘0)")
+            IconButton(symbol: "plus.magnifyingglass", help: "Zoom in (⌘+)") { zoom.zoomIn() }
+            IconButton(symbol: "arrow.up.left.and.arrow.down.right", help: "Fit to window (⌘0)", active: zoom.isFitting) { zoom.fit() }
+        }
+        .padding(.trailing, 6)
     }
 
     @ViewBuilder private var loaded: some View {
@@ -608,11 +670,8 @@ struct ReferenceViewer: View {
             .onAppear { if AudioPlayback.shared.path != path { AudioPlayback.shared.play(path) } }
         case .image, .html:
             if let img = content.image {
-                ScrollView([.horizontal, .vertical]) {
-                    Image(nsImage: img).resizable().interpolation(img.size.width < 300 ? .none : .high)
-                        .aspectRatio(contentMode: .fit)
-                        .frame(maxWidth: 1400, maxHeight: 1000)
-                }
+                ZoomableImage(image: img, size: content.pointSize ?? img.size, zoom: zoom)
+                    .background(kind == .image ? AnyView(Checkerboard()) : AnyView(Color.clear))
             }
         }
     }
@@ -633,6 +692,7 @@ struct ReferenceViewer: View {
             }
         default:
             content.load(path, kind: kind, maxPixels: 2800)
+            zoom.onZoomedIn = { [content] in content.loadFullResolution(path) }
             // Picture decoders report no error when they give up; stop the loader eventually.
             DispatchQueue.main.asyncAfter(deadline: .now() + 15) { if !isReady { failed = true } }
         }
