@@ -29,8 +29,17 @@ enum AppPaths {
         try? LaunchSpec.claudeSettingsJSON(hookPath: hookPath).write(to: claudeSettings, atomically: true, encoding: .utf8)
     }
 
+    /// The starter pets, in the `Den_Den.bundle` SwiftPM makes. Never `Bundle.module`: its accessor only looks at
+    /// the .app's top level (where the bundle can't go: it breaks the code signature) and then at the absolute
+    /// build path, so on any Mac but the one that built it, it calls fatalError at launch.
     static var builtinPets: URL? {
-        Bundle.module.url(forResource: "Pets", withExtension: nil)
+        let places = [Bundle.main.resourceURL, Bundle.main.executableURL?.deletingLastPathComponent()]
+        for case let dir? in places {
+            if let pets = Bundle(url: dir.appendingPathComponent("Den_Den.bundle"))?.url(forResource: "Pets", withExtension: nil) {
+                return pets
+            }
+        }
+        return nil
     }
 }
 
