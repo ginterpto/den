@@ -52,6 +52,8 @@
   .btn svg { width: 20px; height: 20px; }
   .meta { color: var(--faint); font-size: 13.5px; font-family: var(--mono); min-height: 1.6em; }
   .meta b { color: var(--dim); font-weight: 600; }
+  .count { color: var(--dim); font-size: 13.5px; font-family: var(--mono); }
+  .count b { color: var(--text); font-weight: 700; }
 
   .pets { display: flex; justify-content: center; gap: 28px; margin: 36px 0 8px; }
   .pet { text-align: center; color: var(--faint); font-size: 12.5px; }
@@ -99,6 +101,7 @@
         Download for Mac
       </a>
       <div class="meta" id="meta">Apple silicon · macOS 14 or later</div>
+      <div class="count" id="count" hidden></div>
     </div>
 
     <div class="pets" aria-label="Starter pets">
@@ -150,6 +153,31 @@
       const b = document.createElement("b");
       b.textContent = rel.tag_name;
       meta.append(b, ` · ${date}${size} · Apple silicon · macOS 14+`);
+    })
+    .catch(() => {});
+
+  // Downloads of Den.zip across every release, shown once there are enough to be worth showing.
+  const SHOW_DOWNLOADS_FROM = 1000;
+  async function totalDownloads() {
+    let total = 0;
+    for (let page = 1; ; page++) {
+      const r = await fetch(`https://api.github.com/repos/ginterpto/den/releases?per_page=100&page=${page}`);
+      if (!r.ok) throw new Error(r.status);
+      const releases = await r.json();
+      for (const rel of releases)
+        for (const a of rel.assets || [])
+          if (a.name === "Den.zip") total += a.download_count;
+      if (releases.length < 100) return total;
+    }
+  }
+  totalDownloads()
+    .then(total => {
+      if (total < SHOW_DOWNLOADS_FROM) return;
+      const el = document.getElementById("count");
+      const b = document.createElement("b");
+      b.textContent = total.toLocaleString("en-US");
+      el.append(b, " downloads");
+      el.hidden = false;
     })
     .catch(() => {});
 </script>
